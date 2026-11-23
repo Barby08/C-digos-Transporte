@@ -187,6 +187,21 @@ CORRECCIONES_VIGENCIA_POLIZA = {
     '25300 30014476': {'POLICY PERIOD START DATE': '2014-02-20', 'POLICY PERIOD END DATE': '2016-02-20'},
 }
 
+# Correcciones de fecha por siniestro (llave: (CLAIM NUMBER, INWARD POLICY N°)). Se usan cuando el BDX trae
+# de forma persistente una fecha errada y Mesa de Control confirmo la correcta. El notebook 1 la aplica
+# sobre df_update_db y excluye el claim de la validacion de cambio de mes (si no, el BDX errado la detendria cada mes).
+CORRECCIONES_FECHA_CLAIM = {
+    # Mesa de Control (202610): la fecha de reporte correcta es 02/03/2026; el BDX trae 2025-03-02 (DOL 2025-08-19 quedaba despues del reporte).
+    ('101050/2026', 'NCGL-070-1002258'): {'DATE OF REPORT': '2026-03-02'},
+}
+
+# Excepciones a la validacion "DOL despues de vigencia" (notebook 2, seccion 7) por poliza. NO modifican la vigencia
+# del catalogo: solo evitan que la poliza se reporte en Incidencias_fechas por ese tipo de error.
+EXCEPCIONES_VIGENCIA_POLIZA = {
+    # Endoso 23 TCyE 2021-2023: extendio la cobertura un mes mas alla del fin de vigencia (2023-02-20).
+    '3612100000008': 'Endoso 23 TCyE 2021-2023 extendio la cobertura un mes; claim 323361640000029 (DOL 2023-03-08).',
+}
+
 # =============================================================================
 # 8. SUBSIDIARIAS ETILENO (para reclasificacion CARGA -> CARGA POLIETILENO)
 # =============================================================================

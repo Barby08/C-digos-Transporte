@@ -49,7 +49,7 @@ def periodo_anterior_por_defecto(periodo: str) -> str:
 def correr(periodo: str, ant: str, desde: str, con_sql: bool) -> tuple[int, list[str]]:
     cmd = [sys.executable, str(AQUI / 'correr_marine.py'), periodo, '--ant', ant, '--desde', desde]
     if con_sql:
-        cmd.append('--con-sql')
+        cmd += ['--con-sql', '--hasta', '5']
     env = {**os.environ, 'PYTHONIOENCODING': 'utf-8', 'PYTHONUNBUFFERED': '1'}
     lineas: list[str] = []
     proc = subprocess.Popen(cmd, cwd=AQUI, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
