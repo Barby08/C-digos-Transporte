@@ -6,11 +6,12 @@ Busca archivos .zip en Descargas cuyo nombre empiece con "BORDEREAUX" o "BDX"
 (p. ej. "BORDEREAUX ATLAS JULIO 2026.zip", "BORDEREAUX_MAPFRE_JULIO_2026.zip",
 "BDX Inbursa.zip"), detecta el mes/anio (del nombre del zip, o si no lo trae,
 de los nombres de los archivos que contiene adentro), los descomprime y
-copia su contenido a:
+copia su contenido a (Transporte; y Integral si INCLUIR_INTEGRAL):
 
     C:\\Users\\IKAL14\\Documents\\Integral\\Marine\\Insumos\\<anio><mes>
 
 Ejemplo: "BORDEREAUX ATLAS JULIO 2026.zip" -> Insumos\\202607\\
+Integral: ...\\Documents\\Integral\\Integral\\Insumos\\202607\\
 
 Los zip ya procesados se mueven a Descargas\\Procesados para no
 volver a procesarlos en la siguiente corrida.
@@ -58,6 +59,13 @@ CARPETA_PROCESADOS = os.path.join(CARPETA_DESCARGAS, "Procesados")
 #    "renombrar".
 SI_YA_EXISTE = "renombrar"
 
+# 5.5) Insumos de Integral: los archivos que usa el notebook "1.-Carga de Bases
+#      Integral" (path_bdx_1..4 Mapfre y path_inb_1..4 Inbursa) se copian a
+#      <CARPETA_INSUMOS_INTEGRAL>\\<anio><mes>. Pon INCLUIR_INTEGRAL = False para
+#      acomodar solo Transporte.
+INCLUIR_INTEGRAL = True
+CARPETA_INSUMOS_INTEGRAL = r"C:\Users\IKAL14\Documents\Integral\Integral\Insumos"
+
 # 6) Si True, de cada zip solo se extraen los archivos que realmente usa el
 #    proceso de Transporte (notebook "1.-Carga de Bases Marine", variables
 #    path_bdx_6 a path_bdx_14). El resto del contenido del zip (otros ramos,
@@ -85,6 +93,20 @@ PATRONES_ARCHIVOS_TRANSPORTE = [
     r"mapfre[ _]+casco[ _]+pandi[ _]+transportes[ _]+21-23",       # path_bdx_14
 ]
 _RE_ARCHIVOS_TRANSPORTE = [re.compile(p, flags=re.IGNORECASE) for p in PATRONES_ARCHIVOS_TRANSPORTE]
+
+
+# Archivos que SI usa el notebook "1.-Carga de Bases Integral". Se copian tal
+# cual llegan (el notebook ya espera esos nombres; Inbursa se lee como .xls).
+PATRONES_ARCHIVOS_INTEGRAL = [
+    r"integral[ _]+mapfre[ _]+(19-21|21-23|23-25|25-27)[ _]",     # path_bdx_1..4
+    r"inbursa[ _]+integral[ _]+(07-09|09-11|11-13|13-15)[ _]",    # path_inb_1..4
+]
+_RE_ARCHIVOS_INTEGRAL = [re.compile(p, flags=re.IGNORECASE) for p in PATRONES_ARCHIVOS_INTEGRAL]
+
+
+def es_archivo_de_integral(nombre_archivo):
+    """True si el archivo es uno de los que usa el proceso de Integral."""
+    return any(p.search(nombre_archivo) for p in _RE_ARCHIVOS_INTEGRAL)
 
 
 def es_archivo_de_transporte(nombre_archivo):
@@ -120,6 +142,12 @@ RENOMBRAR_ARCHIVOS = [
         # path_bdx_10: nombre real trae guiones bajos ("Casco_Pandi_Transporte"),
         # el notebook espera "Casco PandiTransporte" (Pandi y Transporte pegados).
     ),
+    (
+        re.compile(r"atlas[ _]+e01-2-60-10(?!\d)", flags=re.IGNORECASE),
+        "Bordereaux_Seguros Atlas E01-2-60-10_ {mes_cap} {anio}.xlsx",
+        # path_bdx_13: el notebook espera un espacio despues del guion bajo y
+        # entre mes y anio; el adjunto suele llegar "..._ Noviembre2026".
+    ),
 ]
 
 
@@ -128,7 +156,8 @@ def nombre_final(nombre_original, anio, mes):
     devuelve el nombre esperado; si no, devuelve el nombre original."""
     for patron, plantilla in RENOMBRAR_ARCHIVOS:
         if patron.search(nombre_original):
-            return plantilla.format(mes_mayus=MESES_MAYUS[mes - 1], anio=anio)
+            return plantilla.format(mes_mayus=MESES_MAYUS[mes - 1],
+                                    mes_cap=MESES_MAYUS[mes - 1].capitalize(), anio=anio)
     return nombre_original
 
 
@@ -236,7 +265,9 @@ def procesar_zip(ruta_zip):
     anio, mes = resultado
     anio_mes = f"{anio}{str(mes).zfill(2)}"
     carpeta_destino = os.path.join(CARPETA_INSUMOS_BASE, anio_mes)
+    carpeta_integral = os.path.join(CARPETA_INSUMOS_INTEGRAL, anio_mes)
     os.makedirs(carpeta_destino, exist_ok=True)
+    nombres_zip = {os.path.basename(n) for n in nombres_internos}
 
     print(f"[PROCESANDO] '{nombre_zip}'  ->  {anio_mes}")
 
@@ -263,8 +294,25 @@ def procesar_zip(ruta_zip):
                     print(f"   + Extraido a Legacy: {os.path.basename(destino_legacy)}")
                     continue
 
+                # Duplicado de descarga "archivo[1].xlsx": se ignora si el original viene en el zip.
+                m_dup = re.match(r"^(.*)\[\d+\](\.[^.]+)$", nombre_archivo)
+                if m_dup and (m_dup.group(1) + m_dup.group(2)) in nombres_zip:
+                    print(f"   . Duplicado de descarga, se ignora: {nombre_archivo}")
+                    continue
+
+                if INCLUIR_INTEGRAL and es_archivo_de_integral(nombre_archivo):
+                    os.makedirs(carpeta_integral, exist_ok=True)
+                    destino_int = ruta_destino(carpeta_integral, nombre_archivo)
+                    if destino_int is None:
+                        print(f"   - OMITIDO (ya existe en Integral): {nombre_archivo}")
+                        continue
+                    with zf.open(info) as origen, open(destino_int, "wb") as salida:
+                        shutil.copyfileobj(origen, salida)
+                    print(f"   + Extraido a Integral: {os.path.basename(destino_int)}")
+                    continue
+
                 if SOLO_ARCHIVOS_TRANSPORTE and not es_archivo_de_transporte(nombre_archivo):
-                    print(f"   . No usado en Transporte, se ignora: {nombre_archivo}")
+                    print(f"   . No usado, se ignora: {nombre_archivo}")
                     continue
 
                 nombre_salida = nombre_final(nombre_archivo, anio, mes)
@@ -306,6 +354,8 @@ def procesar_zip(ruta_zip):
 def main():
     print(f"Descargas:  {CARPETA_DESCARGAS}")
     print(f"Insumos:    {CARPETA_INSUMOS_BASE}")
+    if INCLUIR_INTEGRAL:
+        print(f"Integral:   {CARPETA_INSUMOS_INTEGRAL}")
     print(f"Patrones zip: {', '.join(PATRONES_ZIP)}")
     print(f"Solo archivos de Transporte: {SOLO_ARCHIVOS_TRANSPORTE}\n")
 
