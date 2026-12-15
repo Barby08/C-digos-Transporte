@@ -106,7 +106,7 @@ El `OSLR {AñoMes}.xlsx` y el `Payments_{AñoMes}.xlsx` **no se preparan a mano*
 
 Si se corre notebook por notebook, hay que editar el periodo al inicio de cada uno:
 
-- Programas 0, 1, 2 y 3: `AñoMes` (periodo que se cierra) y `AñoMes_ant` (último periodo con información procesada).
+- Programas 0, 1, 2 y 3: `AñoMes` (periodo que se cierra) y `AñoMes_ant` (último periodo con información procesada); en el programa 3 además `AñoMes_piv` (diciembre del año anterior).
 - Programa 4: `PERIODO = "AAAAMM"`.
 - Programa 5: `AñoMes = "AAAAMM"`.
 
@@ -396,7 +396,7 @@ Si falta el archivo de BDX, avisa por consola pero no afecta la base ya exportad
 
 ## Bloque 1 — Configuración (secciones 1 a 3)
 
-**Cambio importante:** los acumulados del pivote (diciembre del año anterior) ya **no están escritos a mano** en el notebook. Ahora se leen del archivo `Payments_{AñoMes_piv}.xlsx` de la carpeta de Contabilidad de ese periodo (hojas AE, CL y VA), igual que se hace con el mes corriente. Por eso, al cambiar de año **debe existir** la carpeta `Contabilidad/{AñoMes_piv}` con su `Payments`; si falta, esta validación se rompe (en el corredor, el programa 3 queda como aviso y el proceso sigue).
+**Cambio importante:** los acumulados del pivote (diciembre del año anterior) ya **no están escritos a mano** en el notebook. Ahora se leen del archivo `Payments_{AñoMes_piv}.xlsx` de la carpeta de Contabilidad de ese periodo (hojas AE, CL y VA), igual que se hace con el mes corriente. Con el corredor, `AñoMes_piv` se calcula solo (diciembre del año anterior al periodo: para 202611 es 202512 y para 202701 será 202612). En la corrida manual hay que cambiarlo a mano cada enero. En cualquier caso **debe existir** la carpeta `Contabilidad/{AñoMes_piv}` con su `Payments`; si falta, el corredor lo avisa antes de empezar y esta validación se rompe (el programa 3 queda como aviso y el proceso sigue).
 
 Además del periodo actual y el anterior, aquí se define `AñoMes_piv` — diciembre del año pasado, que sirve como punto de partida para los acumulados del ejercicio.
 

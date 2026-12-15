@@ -38,6 +38,14 @@ ORDEN = {k: i for i, (k, _) in enumerate(PASOS)}
 RE_ANT = re.compile(r'^(\s*A\S{1,2}oMes_ant\s*=\s*)(\d{6})(.*)$')
 RE_MES = re.compile(r'^(\s*A\S{1,2}oMes\s*=\s*)(["\']?)(\d{6})(["\']?)(.*)$')
 RE_PERIODO = re.compile(r'^(\s*PERIODO\s*=\s*)(["\']?)(\d{6})(["\']?)(.*)$')
+# nb3: pivote de los acumulados del ejercicio = diciembre del año anterior al periodo (se lee su Payments_<piv>.xlsx).
+RE_PIV = re.compile(r'^(\s*A\S{1,2}oMes_piv\s*=\s*)(\d{6})(.*)$')
+RUTA_CONTABILIDAD = Path(r'C:\Users\IKAL14\Documents\Integral\Insumos\Contabilidad')
+
+
+def pivote(periodo):
+    """Diciembre del año anterior al periodo (AAAAMM -> (AAAA-1)12)."""
+    return f'{int(periodo[:4]) - 1}12'
 
 # nb1 arma la ruta del PROCESADO anterior con el año 2026 fijo; se hace depender del año del periodo anterior.
 ORIG_ANT = "{ruta}/2026/{AñoMes_ant}/"
@@ -88,6 +96,8 @@ def inyectar(nb, periodo, anterior):
                 lineas[i] = f'{m[1]}{m[2]}{periodo}{m[4]}{m[5]}'; cambios += 1
             elif m := RE_PERIODO.match(l):
                 lineas[i] = f'{m[1]}{m[2]}{periodo}{m[4]}{m[5]}'; cambios += 1
+            elif m := RE_PIV.match(l):
+                lineas[i] = f'{m[1]}{pivote(periodo)}{m[3]}'; cambios += 1
         src = '\n'.join(lineas)
         if "/2026/{AñoMes_ant}/" in src:
             src = src.replace("/2026/{AñoMes_ant}/", "/{AñoMes_ant // 100}/{AñoMes_ant}/")
@@ -125,6 +135,10 @@ def main():
         salida = AQUI / 'ejecuciones_marine' / periodo
         salida.mkdir(parents=True, exist_ok=True)
         print(f'\n===== {periodo} (anterior {anterior}) =====', flush=True)
+        piv = pivote(periodo)
+        if not (RUTA_CONTABILIDAD / piv / f'Payments_{piv}.xlsx').exists():
+            print(f'⚠ Falta el pivote contable {RUTA_CONTABILIDAD / piv / f"Payments_{piv}.xlsx"}: '
+                  'el programa 3 (validaciones) fallara y el estado sera OK CON AVISOS.', flush=True)
         for clave, nombre in PASOS:
             if ORDEN[clave] < ORDEN[desde] or ORDEN[clave] > ORDEN[a.hasta] or (clave == '5' and not a.con_sql):
                 continue

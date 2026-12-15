@@ -1,5 +1,5 @@
 {
-  "actualizado": "2026-12-15T12:16:12",
+  "actualizado": "2026-12-15T12:37:09",
   "archivos": {
     "0.-Previo Marine.ipynb": "1fd0f6dc9fb0a8b0a41274c3832478e06b953a0afa500f27ded14bf3685aa99b",
     "1.-Carga de Bases Marine.ipynb": "0130918acb4c643264c8ed5492d0c3a57b29d27b330a9a3d6f90e98e2303d20e",
@@ -7,7 +7,7 @@
     "3.-Validaciones Contables Marine.ipynb": "d159b3fd13e99008ce2a850b195c07f1beee803aff113696c31acbdfb09f2d72",
     "4.-Limpieza Datos Marine.ipynb": "12dd6032f045a2871da556f945be8ca93270dc0320aec86366c005c74acaafe8",
     "5.-Actualizaci\u00f3n de Tablas Marine.ipynb": "15d253e35311e0f01695ac211615839a22f42232e5a4169cf9d9a6949f573ec9",
-    "correr_marine.py": "ac907e2fdf79e6ba32237adc67b14c1fac2f410664919db699847cc9adfbf5e1",
+    "correr_marine.py": "5edf86ed0fc67e66cc8695c4afe596398a88d0413209c70dd74ce69b4e6f68fe",
     "run_actualizacion_marine.py": "e9e2f5047db05258b90a49d46d953b211be0f6b9aa811296f0926dd108c80576",
     "run_actualizacion_marine.bat": "f90158178b8af5a0a9ffa19bd59c1bfe42d1a89d4053f9ab4bdaf82f6149fe3f",
     "traer_contabilidad.py": "76cd345ceb88810ac0f786bc42a788d02eb3cefc32c84ca4325408669d530627",
