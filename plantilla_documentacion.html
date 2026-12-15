@@ -1,0 +1,194 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Documentacion del Proceso Marine</title>
+<style>
+:root{
+  --bg:#f7f8fa; --panel:#ffffff; --ink:#1c2430; --muted:#5c6b7f;
+  --line:#e2e6ec; --accent:#0f4c81; --accent-soft:#e8f0f8; --mark:#ffe89e;
+}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+     background:var(--bg);color:var(--ink);line-height:1.65;font-size:16px}
+#layout{display:flex;min-height:100vh}
+/* ---------- sidebar ---------- */
+#side{width:320px;flex:0 0 320px;background:var(--panel);border-right:1px solid var(--line);
+      position:sticky;top:0;height:100vh;overflow-y:auto;padding:22px 18px}
+#side h1{font-size:15px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);margin:0 0 14px}
+#q{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-size:14px;
+   background:#fbfcfd;outline:none}
+#q:focus{border-color:var(--accent);background:#fff}
+#hits{font-size:12px;color:var(--muted);margin:8px 2px 12px;min-height:16px}
+#toc{list-style:none;margin:0;padding:0}
+#toc li{margin:0}
+#toc a{display:block;padding:6px 10px;border-radius:6px;color:var(--ink);text-decoration:none;font-size:14px}
+#toc a:hover{background:var(--accent-soft)}
+#toc a.lvl2{padding-left:24px;font-size:13.5px;color:var(--muted)}
+#toc a.lvl3{padding-left:38px;font-size:13px;color:var(--muted)}
+#toc a.active{background:var(--accent);color:#fff}
+/* ---------- content ---------- */
+#main{flex:1;min-width:0;padding:42px 56px 120px;max-width:960px}
+#main h1{font-size:30px;margin:52px 0 14px;padding-bottom:10px;border-bottom:2px solid var(--accent);scroll-margin-top:20px}
+#main h1:first-child{margin-top:0}
+#main h2{font-size:22px;margin:34px 0 10px;color:var(--accent);scroll-margin-top:20px}
+#main h3{font-size:17px;margin:24px 0 8px;scroll-margin-top:20px}
+#main p{margin:10px 0}
+table{border-collapse:collapse;width:100%;margin:18px 0;font-size:14.5px;background:var(--panel);
+      border:1px solid var(--line);border-radius:8px;overflow:hidden}
+th{background:var(--accent-soft);text-align:left;font-weight:600;color:var(--accent)}
+th,td{padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+code{background:#eef1f5;padding:2px 6px;border-radius:4px;font-size:14px;
+     font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+pre{background:#1c2430;color:#e6edf3;padding:16px 18px;border-radius:10px;overflow-x:auto;font-size:14px}
+pre code{background:none;color:inherit;padding:0}
+blockquote{margin:18px 0;padding:12px 18px;background:var(--accent-soft);
+           border-left:4px solid var(--accent);border-radius:0 8px 8px 0}
+blockquote p{margin:0}
+ul,ol{padding-left:22px}
+li{margin:4px 0}
+hr{border:none;border-top:1px solid var(--line);margin:40px 0}
+mark{background:var(--mark);padding:0 2px;border-radius:2px}
+.hidden{display:none !important}
+.header-note{background:var(--panel);border:1px solid var(--line);border-radius:10px;
+             padding:18px 22px;margin-bottom:12px}
+.header-note .t{font-size:26px;font-weight:700;margin:0}
+.header-note .s{color:var(--muted);margin:4px 0 0;font-size:15px}
+@media(max-width:900px){
+  #layout{flex-direction:column}
+  #side{width:100%;flex:none;position:static;height:auto;border-right:none;border-bottom:1px solid var(--line)}
+  #main{padding:24px 20px 80px}
+}
+</style>
+</head>
+<body>
+<div id="layout">
+  <nav id="side">
+    <h1>Indice</h1>
+    <input id="q" type="search" placeholder="Buscar en el documento..." autocomplete="off">
+    <div id="hits"></div>
+    <ul id="toc"></ul>
+  </nav>
+  <main id="main">
+    <div class="header-note">
+      <p class="t">Documentacion del Proceso Marine</p>
+      <p class="s">Transporte, Carga y Embarcaciones &middot; Cierre mensual de siniestros &middot; Area Actuarial, Kot Insurance Company AG</p>
+    </div>
+{{CONTENIDO}}
+  </main>
+</div>
+<script>
+(function(){
+  var main = document.getElementById('main');
+  var toc  = document.getElementById('toc');
+  var q    = document.getElementById('q');
+  var hits = document.getElementById('hits');
+
+  // ---- build TOC ----
+  var heads = main.querySelectorAll('h1, h2, h3');
+  var links = [];
+  Array.prototype.forEach.call(heads, function(h, i){
+    if(!h.id){ h.id = 'sec-' + i; }
+    var a = document.createElement('a');
+    a.href = '#' + h.id;
+    a.textContent = h.textContent;
+    a.className = h.tagName === 'H1' ? 'lvl1' : (h.tagName === 'H2' ? 'lvl2' : 'lvl3');
+    var li = document.createElement('li');
+    li.appendChild(a);
+    toc.appendChild(li);
+    links.push({a:a, h:h});
+  });
+
+  // ---- scroll spy ----
+  window.addEventListener('scroll', function(){
+    var y = window.scrollY + 90, cur = null;
+    links.forEach(function(o){ if(o.h.offsetTop <= y){ cur = o.a; } });
+    links.forEach(function(o){ o.a.classList.remove('active'); });
+    if(cur){ cur.classList.add('active'); }
+  }, {passive:true});
+
+  // ---- search ----
+  var blocks = Array.prototype.slice.call(main.children);
+  function clearMarks(){
+    Array.prototype.forEach.call(main.querySelectorAll('mark'), function(m){
+      var p = m.parentNode;
+      p.replaceChild(document.createTextNode(m.textContent), m);
+      p.normalize();
+    });
+  }
+  function highlight(node, re){
+    var n = 0;
+    var walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT, null, false);
+    var texts = [];
+    while(walker.nextNode()){ texts.push(walker.currentNode); }
+    texts.forEach(function(t){
+      if(t.parentNode.nodeName === 'MARK') return;
+      var s = t.nodeValue;
+      if(!re.test(s)) return;
+      re.lastIndex = 0;
+      var frag = document.createDocumentFragment(), last = 0, m;
+      while((m = re.exec(s)) !== null){
+        frag.appendChild(document.createTextNode(s.slice(last, m.index)));
+        var mk = document.createElement('mark');
+        mk.textContent = m[0];
+        frag.appendChild(mk);
+        last = m.index + m[0].length;
+        n++;
+        if(m[0].length === 0){ re.lastIndex++; }
+      }
+      frag.appendChild(document.createTextNode(s.slice(last)));
+      t.parentNode.replaceChild(frag, t);
+    });
+    return n;
+  }
+  function esc(s){ return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+
+  var timer = null;
+  q.addEventListener('input', function(){
+    clearTimeout(timer);
+    timer = setTimeout(function(){
+      var term = q.value.trim();
+      clearMarks();
+      if(term.length < 2){
+        blocks.forEach(function(b){ b.classList.remove('hidden'); });
+        links.forEach(function(o){ o.a.classList.remove('hidden'); });
+        hits.textContent = '';
+        return;
+      }
+      var re = new RegExp(esc(term), 'gi');
+      var total = 0;
+      // sections: from each H1/H2 to the next
+      var visibleHeads = {};
+      var currentH = null;
+      blocks.forEach(function(b){
+        if(/^H[123]$/.test(b.tagName)){ currentH = b; }
+        var hasText = re.test(b.textContent);
+        re.lastIndex = 0;
+        if(hasText){
+          total += highlight(b, re);
+          b.classList.remove('hidden');
+          if(currentH){ visibleHeads[currentH.id] = true; }
+        }else{
+          b.classList.add('hidden');
+        }
+      });
+      // keep headings of matching sections visible
+      blocks.forEach(function(b){
+        if(/^H[123]$/.test(b.tagName) && visibleHeads[b.id]){ b.classList.remove('hidden'); }
+      });
+      links.forEach(function(o){
+        if(visibleHeads[o.h.id]){ o.a.classList.remove('hidden'); }
+        else { o.a.classList.add('hidden'); }
+      });
+      hits.textContent = total ? (total + ' coincidencia' + (total===1?'':'s')) : 'Sin resultados';
+    }, 160);
+  });
+  q.addEventListener('keydown', function(e){
+    if(e.key === 'Escape'){ q.value=''; q.dispatchEvent(new Event('input')); }
+  });
+})();
+</script>
+</body>
+</html>

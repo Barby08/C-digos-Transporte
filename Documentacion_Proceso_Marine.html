@@ -76,263 +76,119 @@ mark{background:var(--mark);padding:0 2px;border-radius:2px}
       <p class="t">Documentacion del Proceso Marine</p>
       <p class="s">Transporte, Carga y Embarcaciones &middot; Cierre mensual de siniestros &middot; Area Actuarial, Kot Insurance Company AG</p>
     </div>
-<h1 id="para-qué-sirve-este-proceso">1. Para qué sirve este proceso</h1>
+<h1 id="1-para-qué-sirve-este-proceso">1. Para qué sirve este proceso</h1>
 <p>Cada mes, las aseguradoras cedentes (Inbursa, Atlas, Banorte, Mapfre) envían a Kot un reporte de siniestros llamado <strong>BDX</strong> (bordereaux). Ese reporte dice, siniestro por siniestro, cuánto esperan pagar y cuánto ya pagaron.</p>
 <p>Por otro lado, Contabilidad lleva su propio registro de los pagos que efectivamente salieron de caja.</p>
 <p>El proceso Marine hace tres cosas:</p>
-<ol type="1">
-<li><strong>Unifica</strong> los BDX de todas las cedentes en una sola base con el mismo formato.</li>
-<li><strong>Actualiza</strong> la base del mes anterior con la información nueva y calcula la <strong>reserva pendiente (OSLR)</strong> de cada siniestro.</li>
-<li><strong>Valida</strong> que lo que dice el BDX, lo que dice Contabilidad y lo que calculó el sistema coincidan; deja evidencia en Excel de cada diferencia.</li>
-</ol>
+<ol><li><strong>Unifica</strong> los BDX de todas las cedentes en una sola base con el mismo formato.</li><li><strong>Actualiza</strong> la base del mes anterior con la información nueva y calcula la <strong>reserva pendiente (OSLR)</strong> de cada siniestro.</li><li><strong>Valida</strong> que lo que dice el BDX, lo que dice Contabilidad y lo que calculó el sistema coincidan; deja evidencia en Excel de cada diferencia.</li></ol>
 <p>El resultado final es la base de siniestros del mes, que se publica en Excel y se carga a la base de datos SQL que alimenta los reportes y dashboards.</p>
-<blockquote>
-<p><strong>Regla de oro del proceso:</strong> nunca se sobrescribe información sin dejar rastro. Cada ajuste automático genera un archivo de auditoría en la carpeta <code>Incidencias</code>.</p>
-</blockquote>
+<blockquote><p><strong>Regla de oro del proceso:</strong> nunca se sobrescribe información sin dejar rastro. Cada ajuste automático genera un archivo de auditoría en la carpeta <code>Incidencias</code>.</p></blockquote>
 <hr />
-<h1 id="glosario-leer-antes-que-nada">2. Glosario (leer antes que nada)</h1>
-<table>
-<colgroup>
-<col style="width: 50%" />
-<col style="width: 50%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Término</th>
-<th>Qué significa en palabras simples</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><strong>BDX / Bordereaux</strong></td>
-<td>Reporte mensual en Excel que manda la aseguradora cedente con el detalle de sus siniestros. Es el insumo principal.</td>
-</tr>
-<tr class="even">
-<td><strong>Cedente</strong></td>
-<td>La aseguradora que le cede el riesgo a Kot (Inbursa, Atlas, Banorte, Mapfre).</td>
-</tr>
-<tr class="odd">
-<td><strong>CLAIM NUMBER</strong></td>
-<td>Número de siniestro. Es el identificador principal de cada caso.</td>
-</tr>
-<tr class="even">
-<td><strong>GROSS RESERVE</strong></td>
-<td>Reserva bruta: lo que la cedente estima que costará el siniestro completo.</td>
-</tr>
-<tr class="odd">
-<td><strong>DEDUCTIBLE</strong></td>
-<td>Deducible: la parte que absorbe el asegurado y que no se le paga.</td>
-</tr>
-<tr class="even">
-<td><strong>OSLR</strong></td>
-<td><em>Outstanding Loss Reserve</em> — la reserva que <strong>todavía está pendiente de pagar</strong>. Es el número más importante del proceso. Se calcula como: reserva bruta − deducible − lo ya pagado (y nunca es negativo).</td>
-</tr>
-<tr class="odd">
-<td><strong>Net Reserve (USD)</strong></td>
-<td>Reserva neta que viene ya calculada en el BDX. Sirve para verificar el OSLR calculado.</td>
-</tr>
-<tr class="even">
-<td><strong>LoB-Inward</strong></td>
-<td>Línea de negocio del siniestro, ya estandarizada (CASCO Y MAQ., P&amp;I, CARGA, etc.).</td>
-</tr>
-<tr class="odd">
-<td><strong>COVER / COVERAGE</strong></td>
-<td>Cobertura tal como viene escrita en el BDX, antes de estandarizar. Suele venir con erratas y variantes.</td>
-</tr>
-<tr class="even">
-<td><strong>KEY LOB</strong></td>
-<td>Llave de cruce = <code>CLAIM NUMBER</code> + <code>LoB-Inward</code>. Se usa para casar la base con la información contable.</td>
-</tr>
-<tr class="odd">
-<td><strong>KEY DED</strong></td>
-<td>Llave de cruce que incluye el deducible. Se usa cuando un mismo siniestro tiene varias capas de deducible.</td>
-</tr>
-<tr class="even">
-<td><strong>Legacy</strong></td>
-<td>Pólizas antiguas que ya no reciben BDX. Su información se <strong>congela</strong>: no se recalcula, solo se arrastra.</td>
-</tr>
-<tr class="odd">
-<td><strong>Monthly</strong></td>
-<td>Bandera: <code>1</code> = siniestro reportado por primera vez este mes; <code>0</code> = viene de meses anteriores.</td>
-</tr>
-<tr class="even">
-<td><strong>STATUS</strong></td>
-<td>Estado del siniestro: <code>P</code> (pagado/cerrado por pago), <code>C</code> (cancelado), <code>T</code> (abierto con reserva).</td>
-</tr>
-<tr class="odd">
-<td><strong>Incurred</strong></td>
-<td>Costo total del siniestro = lo pagado + lo que queda reservado.</td>
-</tr>
-<tr class="even">
-<td><strong>Zereo (zerear)</strong></td>
-<td>Poner el OSLR en cero de forma deliberada, porque ya no hay nada pendiente por pagar.</td>
-</tr>
-<tr class="odd">
-<td><strong>Payments (AE / CL / VA)</strong></td>
-<td>Archivo contable con tres hojas: <strong>AE</strong> = gastos pagados, <strong>CL</strong> = siniestros pagados, <strong>VA</strong> = gastos de valuación.</td>
-</tr>
-</tbody>
-</table>
+<h1 id="2-glosario-leer-antes-que-nada">2. Glosario (leer antes que nada)</h1>
+<table><thead><tr><th>Término</th><th>Qué significa en palabras simples</th></tr></thead><tbody><tr><td><strong>BDX / Bordereaux</strong></td><td>Reporte mensual en Excel que manda la aseguradora cedente con el detalle de sus siniestros. Es el insumo principal.</td></tr><tr><td><strong>Cedente</strong></td><td>La aseguradora que le cede el riesgo a Kot (Inbursa, Atlas, Banorte, Mapfre).</td></tr><tr><td><strong>CLAIM NUMBER</strong></td><td>Número de siniestro. Es el identificador principal de cada caso.</td></tr><tr><td><strong>GROSS RESERVE</strong></td><td>Reserva bruta: lo que la cedente estima que costará el siniestro completo.</td></tr><tr><td><strong>DEDUCTIBLE</strong></td><td>Deducible: la parte que absorbe el asegurado y que no se le paga.</td></tr><tr><td><strong>OSLR</strong></td><td><em>Outstanding Loss Reserve</em> — la reserva que <strong>todavía está pendiente de pagar</strong>. Es el número más importante del proceso. Se calcula como: reserva bruta − deducible − lo ya pagado (y nunca es negativo).</td></tr><tr><td><strong>Net Reserve (USD)</strong></td><td>Reserva neta que viene ya calculada en el BDX. Sirve para verificar el OSLR calculado.</td></tr><tr><td><strong>LoB-Inward</strong></td><td>Línea de negocio del siniestro, ya estandarizada (CASCO Y MAQ., P&amp;I, CARGA, etc.).</td></tr><tr><td><strong>COVER / COVERAGE</strong></td><td>Cobertura tal como viene escrita en el BDX, antes de estandarizar. Suele venir con erratas y variantes.</td></tr><tr><td><strong>KEY LOB</strong></td><td>Llave de cruce = <code>CLAIM NUMBER</code> + <code>LoB-Inward</code>. Se usa para casar la base con la información contable.</td></tr><tr><td><strong>KEY DED</strong></td><td>Llave de cruce que incluye el deducible. Se usa cuando un mismo siniestro tiene varias capas de deducible.</td></tr><tr><td><strong>Legacy</strong></td><td>Pólizas antiguas que ya no reciben BDX. Su información se <strong>congela</strong>: no se recalcula, solo se arrastra.</td></tr><tr><td><strong>Monthly</strong></td><td>Bandera: <code>1</code> = siniestro reportado por primera vez este mes; <code>0</code> = viene de meses anteriores.</td></tr><tr><td><strong>STATUS</strong></td><td>Estado del siniestro: <code>P</code> (pagado/cerrado por pago), <code>C</code> (cancelado), <code>T</code> (abierto con reserva).</td></tr><tr><td><strong>Incurred</strong></td><td>Costo total del siniestro = lo pagado + lo que queda reservado.</td></tr><tr><td><strong>Zereo (zerear)</strong></td><td>Poner el OSLR en cero de forma deliberada, porque ya no hay nada pendiente por pagar.</td></tr><tr><td><strong>Payments (AE / CL / VA)</strong></td><td>Archivo contable con tres hojas: <strong>AE</strong> = gastos pagados, <strong>CL</strong> = siniestros pagados, <strong>VA</strong> = gastos de valuación.</td></tr></tbody></table>
 <hr />
-<h1 id="orden-de-ejecución">3. Orden de ejecución</h1>
-<p>Los cinco programas se corren <strong>en orden y una sola vez al mes</strong>. Cada uno depende del archivo que produjo el anterior.</p>
-<table>
-<colgroup>
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-<col style="width: 25%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>#</th>
-<th>Programa</th>
-<th>Qué hace en una frase</th>
-<th>Produce</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>1</td>
-<td><strong>Carga de Bases Marine</strong></td>
-<td>Lee todos los BDX y los cruza con la base del mes pasado.</td>
-<td><code>bd_update.xlsx</code> / <code>.pkl</code></td>
-</tr>
-<tr class="even">
-<td>2</td>
-<td><strong>Actualización Contable Marine</strong></td>
-<td>Suma la información de Contabilidad y calcula el OSLR.</td>
-<td><code>{AñoMes}_Siniestros_Marine.xlsx</code></td>
-</tr>
-<tr class="odd">
-<td>3</td>
-<td><strong>Validaciones Contables Marine</strong></td>
-<td>Compara la base contra Contabilidad y reporta diferencias.</td>
-<td><code>{AñoMes}_Validaciones_Contables_Marine.xlsx</code></td>
-</tr>
-<tr class="even">
-<td>4</td>
-<td><strong>Limpieza Datos Marine</strong></td>
-<td>Estandariza textos, resuelve duplicados y clasifica ubicaciones.</td>
-<td><code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code></td>
-</tr>
-<tr class="odd">
-<td>5</td>
-<td><strong>Actualización de Tablas Marine</strong></td>
-<td>Sube el resultado a SQL Server (Azure y local).</td>
-<td>Tablas <code>transporte</code> y <code>transportehist</code></td>
-</tr>
-</tbody>
-</table>
-<h2 id="lo-único-que-hay-que-editar-cada-mes">Lo único que hay que editar cada mes</h2>
-<p>En los programas 1, 2 y 3, al inicio de la sección “Path Definition and Macrovariables”:</p>
-<pre class="python"><code>AñoMes     = 202606   # Periodo que se está cerrando
-AñoMes_ant = 202604   # Último periodo con información procesada</code></pre>
-<p>En los programas 4 y 5, la variable equivalente:</p>
-<pre class="python"><code>PERIODO = &quot;202606&quot;    # Programa 4
-AñoMes  = &quot;202606&quot;    # Programa 5</code></pre>
-<p>Todos los programas leen sus catálogos y diccionarios de un archivo central, <code>config_marine.py</code>, ubicado en <code>.../Marine/Diccionarios</code>. Ahí viven las listas de pólizas legacy, el mapa de coberturas (<code>COVER_MAP</code>), el mapa de líneas de negocio (<code>MAP_LOB_INWARD</code>) y las excepciones manuales. <strong>Si cambia una regla de negocio, se cambia ahí y aplica a todos los programas a la vez.</strong></p>
+<h1 id="3-cómo-se-corre-el-proceso-cada-mes">3. Cómo se corre el proceso cada mes</h1>
+<p>El proceso son <strong>seis programas</strong> (notebooks de Jupyter, numerados del 0 al 5) que se corren en orden, una sola vez al mes. Cada uno depende del archivo que produjo el anterior. Hay una forma automática (recomendada) y una manual.</p>
+<table><thead><tr><th>#</th><th>Programa</th><th>Qué hace en una frase</th><th>Produce</th></tr></thead><tbody><tr><td>0</td><td><strong>Previo Marine</strong></td><td>Convierte los <code>.xls</code> a <code>.xlsx</code>, arma <code>Payments</code> con lo de Contabilidad y genera el <code>OSLR</code> a partir de los BDX.</td><td><code>Payments_{AñoMes}.xlsx</code> y <code>OSLR {AñoMes}.xlsx</code></td></tr><tr><td>1</td><td><strong>Carga de Bases Marine</strong></td><td>Lee todos los BDX y los cruza con la base del mes pasado.</td><td><code>bd_update.xlsx</code> / <code>.pkl</code></td></tr><tr><td>2</td><td><strong>Actualización Contable Marine</strong></td><td>Suma la información de Contabilidad y calcula el OSLR.</td><td><code>{AñoMes}_Siniestros_Marine.xlsx</code></td></tr><tr><td>3</td><td><strong>Validaciones Contables Marine</strong></td><td>Compara la base contra Contabilidad y reporta diferencias.</td><td><code>{AñoMes}_Validaciones_Contables_Marine.xlsx</code></td></tr><tr><td>4</td><td><strong>Limpieza Datos Marine</strong></td><td>Estandariza textos, resuelve duplicados y clasifica ubicaciones.</td><td><code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code></td></tr><tr><td>5</td><td><strong>Actualización de Tablas Marine</strong></td><td>Sube el resultado a SQL Server (local).</td><td>Tablas <code>transporte</code> y <code>transportehist</code></td></tr></tbody></table>
+<h2 id="forma-automática-recomendada">Forma automática (recomendada)</h2>
+<p>Un solo comando corre todo, avisa por correo cómo salió y no hace falta editar ningún notebook:</p>
+<pre><code>python run_actualizacion_marine.py 202611</code></pre>
+<p>Qué hace, en orden:</p>
+<ol><li><strong>Trae Contabilidad desde la nube</strong> (<code>traer_contabilidad.py</code>): copia los archivos finales <code>AP AE vf</code>, <code>AP CL vf</code> y <code>AP VA vf</code> desde OneDrive (<code>04-ACC - 01-CH\07-AP\&lt;MM&gt;\{1-AE, 3-CL, 6-VA}\02-Final\02-Working documents</code>) a <code>Insumos\Contabilidad\&lt;periodo&gt;</code>. Solo copia, no modifica nada en la nube; si hay varias versiones <code>vf</code> toma la más reciente. Si falta alguno de los tres, el proceso no arranca.</li><li><strong>Corre los programas 0 al 5</strong> (<code>correr_marine.py</code>). El periodo se inyecta en memoria: los <code>.ipynb</code> originales <strong>no se modifican</strong>. Los notebooks ejecutados, con sus salidas, quedan en <code>ejecuciones_marine/&lt;periodo&gt;/</code>.</li><li><strong>Manda un correo de estado</strong> por Outlook con el resultado de cada programa. El estado general es <code>OK</code>, <code>OK CON AVISOS</code> o <code>ERROR</code>. El resumen también se guarda siempre en <code>ejecuciones_marine/&lt;periodo&gt;/resumen_*.txt</code> y <code>.html</code>; si el correo falla, el proceso no se aborta.</li></ol>
+<p>Opciones del comando:</p>
+<table><thead><tr><th>Opción</th><th>Para qué sirve</th></tr></thead><tbody><tr><td><code>--ant AAAAMM</code></td><td>Periodo anterior. Por defecto, el último periodo ya ejecutado hasta el programa 4.</td></tr><tr><td><code>--desde N</code></td><td>Reanuda desde el programa N (0 a 5), por ejemplo tras corregir un error.</td></tr><tr><td><code>--sin-sql</code></td><td>Corre solo hasta el programa 4, sin cargar a SQL Server.</td></tr><tr><td><code>--sin-conta</code></td><td>No trae Contabilidad desde la nube (si los archivos ya se pusieron a mano).</td></tr><tr><td><code>--modo pantalla</code></td><td>No envía correo; solo muestra el resumen en pantalla y lo guarda.</td></tr><tr><td><code>--para correo1 correo2</code></td><td>Cambia los destinatarios del correo.</td></tr><tr><td><code>--prueba-correo</code></td><td>Envía un correo de prueba sin correr el proceso.</td></tr></tbody></table>
+<p>Detalles que conviene saber:</p>
+<ul><li>El <strong>programa 3</strong> (validaciones) puede fallar sin detener el proceso: el programa 4 no depende de su salida. En ese caso el estado final es <code>OK CON AVISOS</code>.</li><li>Las preguntas interactivas del programa 4 (incoherencias de STATUS en la póliza NCGL-070) se contestan solas con la opción “continuar y agregar la nota automática”, y queda registrado en el log.</li><li><code>run_actualizacion_marine.bat</code> es el mismo comando empaquetado para el Programador de Tareas de Windows; guarda un log en <code>logs/</code>.</li><li>Cada corrida del programa 5 también deja un log <code>etl_transporte_{AñoMes}_&lt;fecha&gt;.log</code>.</li></ul>
+<h2 id="qué-hay-que-preparar-antes-de-correr">Qué hay que preparar antes de correr</h2>
+<table><thead><tr><th>Insumo</th><th>Cómo llega</th><th>Dónde debe quedar</th></tr></thead><tbody><tr><td><strong>BDX</strong> de cada cedente</td><td>Por correo (Outlook) o descarga en un <code>.zip</code>. <code>descargar_adjuntos_outlook.py</code> baja los adjuntos que coinciden con los nombres esperados, y <code>procesar_bordereaux_descargas.py</code> descomprime los <code>.zip</code> de la carpeta Descargas, detecta el mes y los acomoda.</td><td><code>Marine\Insumos\&lt;AñoMes&gt;</code> (y los que usa Integral, en <code>Integral\Insumos\&lt;AñoMes&gt;</code>).</td></tr><tr><td><strong>Contabilidad</strong> (<code>AP AE / CL / VA vf</code>)</td><td>La deja Contabilidad en OneDrive.</td><td><code>traer_contabilidad.py</code> la copia sola a <code>Insumos\Contabilidad\&lt;AñoMes&gt;</code>.</td></tr><tr><td><strong>Base procesada del mes anterior</strong></td><td>Salida del programa 4 del mes pasado.</td><td>Ya está en sus carpetas de <code>Procesados</code>.</td></tr></tbody></table>
+<p>El <code>OSLR {AñoMes}.xlsx</code> y el <code>Payments_{AñoMes}.xlsx</code> <strong>no se preparan a mano</strong>: los genera el programa 0.</p>
+<blockquote><p><strong>Nota:</strong> el script de descarga de Outlook busca los BDX en la cuenta que tenga configurada en su sección de configuración (<code>CUENTA_OBJETIVO</code>). Si cambia la cuenta de correo de la persona que corre el proceso, hay que actualizarla ahí.</p></blockquote>
+<h2 id="forma-manual">Forma manual</h2>
+<p>Si se corre notebook por notebook, hay que editar el periodo al inicio de cada uno:</p>
+<ul><li>Programas 0, 1, 2 y 3: <code>AñoMes</code> (periodo que se cierra) y <code>AñoMes_ant</code> (último periodo con información procesada).</li><li>Programa 4: <code>PERIODO = "AAAAMM"</code>.</li><li>Programa 5: <code>AñoMes = "AAAAMM"</code>.</li></ul>
+<p>Todos los programas leen sus catálogos y diccionarios de un archivo central, <code>config_marine.py</code>, ubicado en <code>.../Marine/Diccionarios</code> (el repositorio guarda una copia versionada en <code>Diccionarios/</code>). Ahí viven las listas de pólizas legacy, el mapa de coberturas (<code>COVER_MAP</code>), el mapa de líneas de negocio (<code>MAP_LOB_INWARD</code>), las excepciones manuales y las correcciones por póliza o siniestro. <strong>Si cambia una regla de negocio, se cambia ahí y aplica a todos los programas a la vez.</strong></p>
 <hr />
-<h1 id="programa-1-carga-de-bases-marine">4. Programa 1 — Carga de Bases Marine</h1>
+<h1 id="4-programa-0-previo-marine">4. Programa 0 — Previo Marine</h1>
+<p><strong>Objetivo:</strong> dejar listos, sin intervención manual, los dos archivos que Contabilidad y los BDX necesitan para el resto del proceso: <code>Payments_{AñoMes}.xlsx</code> y <code>OSLR {AñoMes}.xlsx</code>.</p>
+<p><strong>Insumos:</strong> los BDX del mes en <code>Marine\Insumos\{AñoMes}</code> (y <code>Insumos\Legacy</code>) y los archivos <code>AP AE / CL / VA vf</code> en <code>Insumos\Contabilidad\{AñoMes}</code>.</p>
+<p><strong>Salidas:</strong> <code>Insumos\Contabilidad\{AñoMes}\Payments_{AñoMes}.xlsx</code> y <code>Insumos\Contabilidad\{AñoMes}\OSLR {AñoMes}.xlsx</code>.</p>
+<h2 id="bloque-1-variables-y-paqueterías">Bloque 1 — Variables y paqueterías</h2>
+<p>Fija <code>AñoMes</code> (periodo), <code>AñoMes_Output</code> (nombre del archivo de salida; si es <code>None</code> es igual al periodo) y <code>AñoMes_ant</code>. Si <code>AñoMes</code> es <code>None</code> toma la carpeta de Contabilidad más reciente. Valida que el periodo anterior sea menor al actual. Las dos rutas base del proceso se definen <strong>solo aquí</strong>.</p>
+<h2 id="bloque-2-conversión-de-archivos">Bloque 2 — Conversión de archivos</h2>
+<p>Recorre las carpetas del mes (BDX, Legacy y Contabilidad) y convierte con Excel cada archivo <code>.xls</code> a <code>.xlsx</code>, porque las librerías de Python leen mejor el formato nuevo. Requiere Excel instalado en el equipo.</p>
+<h2 id="bloque-3-generar-payments">Bloque 3 — Generar Payments</h2>
+<p>Toma cada archivo <code>AP AE vf</code>, <code>AP CL vf</code> y <code>AP VA vf</code> y los junta en un solo libro, <code>Payments_{AñoMes}.xlsx</code>, con una pestaña por concepto (<strong>AE</strong>, <strong>CL</strong>, <strong>VA</strong>):</p>
+<ul><li>Busca la hoja correcta dentro de cada archivo (la del año, o <code>KOTS-V</code>) y detecta sola la fila de encabezados.</li><li>Copia valores y formato, y limpia los encabezados (espacios raros, saltos de línea).</li><li>Renombra la <strong>última</strong> columna <code>Amount USD</code> como <code>Amount USD (CORRECT)</code>; es la que usan los programas 2 y 3.</li><li>Omite los <code>.xls</code> que ya tienen su versión <code>.xlsx</code>.</li></ul>
+<h2 id="bloque-4-oslr-de-los-bdx">Bloque 4 — OSLR de los BDX</h2>
+<p>Lee la reserva neta que trae cada BDX y arma <code>OSLR {AñoMes}.xlsx</code>, que el programa 2 usa para verificar el OSLR que calcula.</p>
+<ul><li>Primero valida que existan <strong>todos</strong> los archivos BDX esperados; si falta alguno, se detiene y los lista.</li><li>Por cada hoja de póliza (omite “A Cobro” e “Instrucciones”) obtiene el número de póliza, la cedente y el último valor de la columna <code>NET RESERVE (USD)</code> de la sección KOT. Si hay una fila “TOTAL” que no coincide con ese valor, avisa.</li><li>Las hojas sin encabezado de póliza o cedente (por ejemplo <code>D Y V</code> o <code>FERREO</code> de Atlas) las <strong>heredan de las hojas vecinas</strong> del mismo archivo cuando es posible deducirlo.</li><li>Normaliza la cobertura a <code>TRANSPORTE</code>, <code>FERREO</code>, <code>FLETADORES RC</code>, <code>CASCO</code>, <code>CARGA</code> o <code>PANDI</code>.</li><li>Aguas Profundas (legacy) se incluye con reserva neta en cero.</li><li>Compara contra el OSLR del mes anterior y avisa de pólizas que desaparecen o son nuevas.</li></ul>
+<hr />
+<h1 id="5-programa-1-carga-de-bases-marine">5. Programa 1 — Carga de Bases Marine</h1>
 <p><strong>Objetivo:</strong> juntar todos los BDX del mes en una sola tabla estandarizada y cruzarla contra la base del mes anterior, para saber qué registros hay que actualizar.</p>
 <p><strong>Insumos:</strong> los archivos BDX de cada cedente en <code>Insumos/{AñoMes}/</code>, más la base procesada del mes anterior (<code>{AñoMes_ant}_Siniestros_Marine_PROCESADO.xlsx</code>).</p>
 <p><strong>Salida:</strong> <code>Procesados/{AñoMes}/bd_update.xlsx</code> y <code>bd_update.pkl</code> — la base “en proceso”, todavía sin información contable.</p>
-<h2 id="bloque-1-librerías-y-configuración-secciones-1-y-1.5">Bloque 1 — Librerías y configuración (secciones 1 y 1.5)</h2>
+<h2 id="bloque-1-librerías-y-configuración-secciones-1-y-1-5">Bloque 1 — Librerías y configuración (secciones 1 y 1.5)</h2>
 <p>Limpia la memoria de ejecuciones previas, carga las librerías de Python y trae todos los catálogos desde <code>config_marine.py</code>. No hay nada que revisar aquí.</p>
 <h2 id="bloque-2-periodo-y-carpetas-sección-2">Bloque 2 — Periodo y carpetas (sección 2)</h2>
 <p>Se fija el mes que se va a procesar y se calculan a partir de él las fechas de corte y el nombre del mes en español (los BDX vienen nombrados “JUNIO 2026”, por ejemplo).</p>
 <p>También <strong>crea automáticamente</strong> la estructura de carpetas del mes si no existe: <code>Bases</code>, <code>Incidencias</code>, <code>Insumos</code>, <code>Procesados</code>, <code>Validaciones</code>, cada una con su subcarpeta del periodo.</p>
 <h2 id="bloque-3-rutas-de-los-bdx-sección-3">Bloque 3 — Rutas de los BDX (sección 3)</h2>
-<p>Define en qué ruta exacta está el archivo de cada cedente. Los nombres de archivo se arman con el mes en texto, así que <strong>si la cedente cambia el nombre del archivo, aquí es donde truena</strong> y hay que ajustar la ruta.</p>
+<p>Define en qué ruta exacta está el archivo de cada cedente. Los dos BDX de Banorte/Pemex (NCGL-070-1000773 y NCGL-070-1002258) se localizan por patrón de nombre cuando el nombre exacto no existe, porque la cedente los cambia seguido. Los nombres de archivo se arman con el mes en texto, así que <strong>si la cedente cambia el nombre del archivo, aquí es donde truena</strong> y hay que ajustar la ruta.</p>
 <p>Actualmente se leen, entre otros: Inbursa (casco, P&amp;I y transporte, en tres rangos de años), Aguas Profundas, Banorte (póliza NCGL-070-1000773), Atlas (E01-2-60-3 y E01-2-60-10), Pemex REAS (NCGL-070-1002258) y Mapfre.</p>
 <h2 id="bloque-4-funciones-de-lectura-y-estandarización-secciones-4-4b-4c">Bloque 4 — Funciones de lectura y estandarización (secciones 4, 4B, 4C)</h2>
 <p>Este es el corazón técnico del programa. Cada BDX viene con un formato distinto, así que la función <code>import_format()</code> hace lo siguiente en cada hoja de cada archivo:</p>
-<ul>
-<li><strong>Corta la hoja donde dice “FIN”</strong>, para no arrastrar notas al pie ni firmas.</li>
-<li><strong>Detecta si la hoja trae dos bloques en paralelo (KOT y CEDANT)</strong> y se queda exclusivamente con las cifras de KOT. Nunca mezcla ambos: sería un error financiero.</li>
-<li><strong>Descarta filas de totales.</strong> Una fila de totales de Excel se parece mucho a la continuación de un siniestro; si se cuela, infla la reserva. El programa la detecta por dos señales (la palabra “TOTAL” en la primera columna, o que su monto sea igual a la suma de todas las demás filas) y <strong>detiene la ejecución</strong> si la encuentra, en vez de dejar pasar un dato corrupto.</li>
-<li><strong>Une siniestros partidos en varias filas</strong> (celdas combinadas, o numeración tipo <code>458</code> y <code>458.1</code>): suma los montos y conserva los datos de identidad del primer renglón.</li>
-</ul>
+<ul><li><strong>Corta la hoja donde dice “FIN”</strong>, para no arrastrar notas al pie ni firmas.</li><li><strong>Detecta si la hoja trae dos bloques en paralelo (KOT y CEDANT)</strong> y se queda exclusivamente con las cifras de KOT. Nunca mezcla ambos: sería un error financiero.</li><li><strong>Descarta filas de totales.</strong> Una fila de totales de Excel se parece mucho a la continuación de un siniestro; si se cuela, infla la reserva. El programa la detecta por dos señales (la palabra “TOTAL” en la primera columna, o que su monto sea igual a la suma de todas las demás filas) y <strong>detiene la ejecución</strong> si la encuentra, en vez de dejar pasar un dato corrupto.</li><li><strong>Une siniestros partidos en varias filas</strong> (celdas combinadas, o numeración tipo <code>458</code> y <code>458.1</code>): suma los montos y conserva los datos de identidad del primer renglón. Una fila con la columna <code>#</code> vacía <strong>solo</strong> se considera continuación si no trae un número de reclamo propio; si trae uno distinto al del grupo vigente es un reclamo nuevo sin numerar y no se fusiona (antes se sumaban su reserva y su deducible al reclamo anterior).</li></ul>
 <p>Adicionalmente, el bloque 4B estandariza las coberturas: limpia el texto (quita paréntesis, truncados, acentos), lo busca en el catálogo <code>COVER_MAP</code> y lo convierte al <code>LoB-Inward</code> canónico. Las coberturas que <strong>no</strong> hacen match se llaman <em>huérfanas</em> y se exportan a <code>Huerfanos_COVER_{AñoMes}.xlsx</code> para que alguien las clasifique.</p>
 <h2 id="bloque-5-lectura-por-cedente-sección-5">Bloque 5 — Lectura por cedente (sección 5)</h2>
-<p>Un bloque por cada BDX. Cada uno selecciona las columnas que interesan de ese archivo en particular, las renombra al estándar y aplica <code>import_format()</code>. Son bloques repetitivos por necesidad: cada cedente nombra sus columnas distinto.</p>
+<p>Un bloque por cada BDX. Cada uno selecciona las columnas que interesan de ese archivo en particular, las renombra al estándar y aplica <code>import_format()</code>. En los BDX de Mapfre, algunas hojas traen <code>GROSS RESERVE</code> con “(USD)” y otras sin él; la función <code>seleccionar_columnas()</code> lo unifica para que el resto del proceso siempre vea <code>GROSS RESERVE</code>. Son bloques repetitivos por necesidad: cada cedente nombra sus columnas distinto.</p>
 <h2 id="bloque-6-base-bdx-consolidada-sección-6">Bloque 6 — Base BDX consolidada (sección 6)</h2>
 <p>Junta todos los BDX en una sola tabla (<code>df_bdx_consolidated</code>), conservando de qué archivo y hoja salió cada fila (útil para rastrear un dato hasta su origen).</p>
 <p>Aquí también:</p>
-<ul>
-<li>Convierte reserva y deducible a números. Los ceros se tratan como “sin dato”, <strong>excepto en <code>Net Reserve (USD)</code></strong>, donde un cero sí es un valor válido y se conserva.</li>
-<li>Elimina registros sin número de siniestro (después de mostrarlos en pantalla por si traían montos).</li>
-<li>Aplica el mapeo de coberturas y genera el reporte de huérfanas.</li>
-<li>Exporta la consolidada a <code>{AñoMes}_BDX_Marine.xlsx</code> como respaldo.</li>
-</ul>
+<ul><li>Convierte reserva y deducible a números. Los ceros se tratan como “sin dato”, <strong>excepto en <code>Net Reserve (USD)</code></strong>, donde un cero sí es un valor válido y se conserva.</li><li>Elimina registros sin número de siniestro (después de mostrarlos en pantalla por si traían montos).</li><li>Aplica el mapeo de coberturas y genera el reporte de huérfanas.</li><li>Exporta la consolidada a <code>{AñoMes}_BDX_Marine.xlsx</code> como respaldo.</li></ul>
 <h2 id="bloque-7-base-de-registros-nuevos-del-mes-sección-7">Bloque 7 — Base de registros nuevos del mes (sección 7)</h2>
 <p>Separa los siniestros <strong>reportados por primera vez en el mes</strong> (fecha de reporte dentro del periodo) y los marca con <code>Monthly = 1</code>. Si alguno tiene fecha de siniestro posterior al cierre del mes, lo señala como incidencia para revisar.</p>
 <h2 id="bloque-8-base-del-mes-anterior-y-separación-de-legacy-secciones-8-y-8b">Bloque 8 — Base del mes anterior y separación de legacy (secciones 8 y 8b)</h2>
 <p>Carga la base procesada del mes pasado, que es el punto de partida (“pivote”) porque su información ya fue validada.</p>
 <p>Enseguida hace el <strong>split legacy/activos</strong>: las pólizas legacy se apartan en una tabla separada y no vuelven a tocarse hasta el final del programa. Así se garantiza —por diseño, no por disciplina— que ningún cálculo posterior las modifique. Si al separar se pierde o duplica un solo registro, <strong>el proceso se detiene</strong>.</p>
+<p>Dos protecciones adicionales sobre el histórico:</p>
+<ul><li><strong>Correcciones de vigencia:</strong> las filas legacy se congelan tal como vienen, así que una vigencia mal cargada se arrastraría para siempre. Las correcciones por póliza (<code>CORRECCIONES_VIGENCIA_POLIZA</code> en <code>config_marine.py</code>) se aplican aquí al cargar la base.</li><li><strong>Guardia contra la referencia fija:</strong> la base de partida de las pólizas legacy se compara fila por fila contra una foto fija, <code>Diccionarios/REF_LEGACY_202509.xlsx</code> (la base manual de septiembre 2025), y no contra el mes anterior; así una base ya alterada no se propaga. Si algo difiere, el proceso se detiene (<code>GUARDIA_REF_ESTRICTA = True</code>) o solo advierte (<code>False</code>).</li></ul>
 <p>Cierra con una validación de integridad: verifica que se hayan cargado al menos 3,500 registros, que ningún número de siniestro venga vacío, e imprime los totales financieros del mes anterior para comparación visual.</p>
 <h2 id="bloque-9-primera-validación-reserva-y-deducible-sección-9">Bloque 9 — Primera validación: reserva y deducible (sección 9)</h2>
 <p>Compara, siniestro por siniestro, la reserva y el deducible de la base actuarial contra los del BDX del mes. Produce tres reportes:</p>
-<ul>
-<li><code>no_cruzan.xlsx</code> — siniestros que están en una base y no en la otra, sin justificación conocida.</li>
-<li><code>Validacion_deducible.xlsx</code> — casos donde el deducible cambió de un mes a otro.</li>
-<li><code>Validacion_GR.xlsx</code> — casos donde la reserva bruta cambió teniendo pagos y reserva abierta.</li>
-</ul>
+<ul><li><code>no_cruzan.xlsx</code> — siniestros que están en una base y no en la otra, sin justificación conocida.</li><li><code>Validacion_deducible.xlsx</code> — casos donde el deducible cambió de un mes a otro.</li><li><code>Validacion_GR.xlsx</code> — casos donde la reserva bruta cambió teniendo pagos y reserva abierta.</li></ul>
 <p>Existe una lista de excepciones conocidas (<code>list_nocross</code>) para los casos que ya se revisaron y están en espera de respuesta de la cedente; esos no se reportan de nuevo cada mes.</p>
 <h2 id="bloque-10-cruce-de-la-base-actualizable-con-el-bdx-sección-10">Bloque 10 — Cruce de la base actualizable con el BDX (sección 10)</h2>
 <p>El cruce principal. Se hace primero por <code>KEY DED</code> (siniestro + deducible), que es la llave más específica.</p>
 <p>Antes del cruce se apartan tres grupos:</p>
-<ul>
-<li><strong>No actualizables:</strong> siniestros con justificación documentada para conservar la cifra actuarial (cancelados, ajustes ya acordados).</li>
-<li><strong>Ajustes manuales:</strong> siniestros con erratas conocidas o duplicados que se corrigen a mano.</li>
-<li><strong>Claims nuevos del BDX:</strong> siniestros que aparecen en el BDX y no existían en la base anterior; se incorporan, evitando duplicarlos con los que ya entraron como <code>Monthly = 1</code>.</li>
-</ul>
+<ul><li><strong>No actualizables:</strong> siniestros con justificación documentada para conservar la cifra actuarial (cancelados, ajustes ya acordados).</li><li><strong>Ajustes manuales:</strong> siniestros con erratas conocidas o duplicados que se corrigen a mano.</li><li><strong>Claims nuevos del BDX:</strong> siniestros que aparecen en el BDX y no existían en la base anterior; se incorporan, evitando duplicarlos con los que ya entraron como <code>Monthly = 1</code>.</li></ul>
 <p>Después del cruce se verifica que el número de registros antes y después coincida. Cualquier llave duplicada que no esté en la lista de duplicados conocidos se imprime en pantalla para revisión.</p>
 <h2 id="bloque-11-unión-de-base-actualizable-y-base-mensual-sección-11">Bloque 11 — Unión de base actualizable y base mensual (sección 11)</h2>
 <p>Pega los registros nuevos del mes debajo de los que vienen de meses anteriores, con la bandera <code>Monthly</code> para distinguirlos.</p>
 <h2 id="bloque-12-segunda-validación-fechas-y-deducible-secciones-12-y-12b">Bloque 12 — Segunda validación: fechas y deducible (secciones 12 y 12b)</h2>
-<p>Sobre los registros de meses anteriores, revisa que las fechas de siniestro y de reporte no hayan cambiado respecto al BDX. Un cambio de fecha (sobre todo de mes) suele indicar un error de captura en el BDX, así que se levanta advertencia.</p>
+<p>Sobre los registros de meses anteriores, revisa que las fechas de siniestro y de reporte no hayan cambiado respecto al BDX. Un cambio de fecha (sobre todo de mes) suele indicar un error de captura en el BDX, así que se levanta advertencia. Hay dos formas documentadas de resolver un cambio que ya se revisó:</p>
+<ul><li><strong>Cambios de fecha aceptados</strong> (<code>CAMBIOS_FECHA_ACEPTADOS</code>, dentro del notebook): casos en que la cedente ajustó fechas por la carta del siniestro. Se conserva la fecha del BDX, se informa en pantalla y no se detiene el proceso. La llave es (<code>CLAIM NUMBER</code>, póliza) y cada una lleva su motivo.</li><li><strong>Correcciones de fecha por siniestro</strong> (<code>CORRECCIONES_FECHA_CLAIM</code> en <code>config_marine.py</code>): el BDX trae una fecha errada de forma persistente y Mesa de Control confirmó la correcta. Se excluye el siniestro de la validación y la fecha corregida sustituye a la del BDX.</li></ul>
 <h2 id="bloque-13-reintegro-de-legacy-y-formato-final-sección-13">Bloque 13 — Reintegro de legacy y formato final (sección 13)</h2>
 <p>Vuelve a unir las pólizas legacy —intactas, sin haber pasado por ningún cálculo— con el resto de la base, elimina las columnas auxiliares del cruce y ordena las columnas.</p>
 <h2 id="bloque-14-exportación-sección-14">Bloque 14 — Exportación (sección 14)</h2>
 <p>Redondea a dos decimales, limpia caracteres que Excel no acepta y exporta <code>bd_update.xlsx</code> y <code>bd_update.pkl</code>. Imprime el conteo final: cuántos registros vienen de meses pasados, cuántos son nuevos y cuántos son ajustes manuales.</p>
 <hr />
-<h1 id="programa-2-actualización-contable-marine">5. Programa 2 — Actualización Contable Marine</h1>
+<h1 id="6-programa-2-actualización-contable-marine">6. Programa 2 — Actualización Contable Marine</h1>
 <p><strong>Objetivo:</strong> incorporar los pagos reales de Contabilidad y calcular el OSLR de cada siniestro. Este programa produce <strong>la base final del mes</strong>.</p>
 <p><strong>Insumos:</strong> <code>bd_update.pkl</code> (del programa 1) y <code>Payments_{AñoMes}.xlsx</code> (Contabilidad, con hojas AE, CL y VA).</p>
 <p><strong>Salidas:</strong> <code>Procesados/{AñoMes}/Final/{AñoMes}_Siniestros_Marine.xlsx</code> y <code>.pkl</code>, más varios archivos de auditoría en <code>Incidencias</code>.</p>
 <h2 id="bloque-1-configuración-y-carga-secciones-1-a-3">Bloque 1 — Configuración y carga (secciones 1 a 3)</h2>
 <p>Fija el periodo, arma las rutas y carga la base del programa anterior. Al cargarla:</p>
-<ul>
-<li><strong>Normaliza el número de siniestro</strong> (quita todos los espacios) y la línea de negocio, para que la llave de cruce sea idéntica entre periodos. Sin esto, un siniestro con un espacio de más se vería como un siniestro distinto cada mes.</li>
-<li><strong>Construye <code>KEY LOB</code></strong> = siniestro + línea de negocio.</li>
-<li><strong>Renombra las columnas del mes anterior</strong> agregándoles el periodo (<code>GROSS RESERVE 202604</code>), para poder comparar mes contra mes en la misma tabla.</li>
-</ul>
+<ul><li><strong>Normaliza el número de siniestro</strong> (quita todos los espacios) y la línea de negocio, para que la llave de cruce sea idéntica entre periodos. Sin esto, un siniestro con un espacio de más se vería como un siniestro distinto cada mes.</li><li><strong>Construye <code>KEY LOB</code></strong> = siniestro + línea de negocio.</li><li><strong>Renombra las columnas del mes anterior</strong> agregándoles el periodo (<code>GROSS RESERVE 202604</code>), para poder comparar mes contra mes en la misma tabla.</li></ul>
 <p>Luego lee el archivo de Contabilidad y lo separa en tres tablas: gastos (AE), siniestros pagados (CL) y gastos de valuación (VA).</p>
 <h2 id="bloque-2-formato-de-la-información-contable-sección-4">Bloque 2 — Formato de la información contable (sección 4)</h2>
 <p>El bloque más largo del programa. Sobre las tres tablas contables:</p>
-<ol type="1">
-<li>Convierte fechas y limpia textos.</li>
-<li>Estandariza la línea de negocio con el mismo catálogo que usa el programa 1, y construye <code>KEY LOB</code>.</li>
-<li><strong>Filtra por fecha:</strong> solo se consideran movimientos del periodo en curso.</li>
-<li><strong>Filtra por línea de negocio:</strong> solo lo que corresponde a Marine.</li>
-<li><strong>Filtra por póliza vigente:</strong> solo generan movimiento los siniestros que están declarados en el BDX del mes. Los pagos sobre pólizas no vigentes se <strong>excluyen pero se reportan</strong> en <code>CLAIMS_SIN_POLIZA_VIGENTE_{AñoMes}.xlsx</code>, para no perder trazabilidad del monto.</li>
-<li><strong>Excluye pólizas de empresas subsidiarias.</strong></li>
-<li>Agrupa por <code>KEY LOB</code> y consolida en una sola tabla contable.</li>
-</ol>
+<ol><li>Convierte fechas y limpia textos.</li><li>Estandariza la línea de negocio con el mismo catálogo que usa el programa 1, y construye <code>KEY LOB</code>.</li><li><strong>Filtra por fecha:</strong> solo se consideran movimientos del periodo en curso.</li><li><strong>Filtra por línea de negocio:</strong> solo lo que corresponde a Marine.</li><li><strong>Filtra por póliza vigente:</strong> solo generan movimiento los siniestros que están declarados en el BDX del mes. Los pagos sobre pólizas no vigentes se <strong>excluyen pero se reportan</strong> en <code>CLAIMS_SIN_POLIZA_VIGENTE_{AñoMes}.xlsx</code>, para no perder trazabilidad del monto.</li><li><strong>Excluye pólizas de empresas subsidiarias.</strong></li><li>Agrupa por <code>KEY LOB</code> y consolida en una sola tabla contable.</li></ol>
 <p>Al final corre una <strong>reconciliación</strong>: compara lo que sí llegó a la base final contra el archivo crudo de Contabilidad, por cada concepto. Si al reagrupar por póliza el monto total cambia aunque sea un centavo, el proceso se detiene.</p>
 <h2 id="bloque-3-cruce-de-la-base-con-contabilidad-sección-5">Bloque 3 — Cruce de la base con Contabilidad (sección 5)</h2>
 <p>Une la base de siniestros con la información contable por <code>KEY LOB</code>, en siete pasos:</p>
-<ol type="1">
-<li>Limpia columnas duplicadas de ejecuciones anteriores (<code>_x</code>, <code>_y</code>).</li>
-<li>Hace el cruce.</li>
-<li>Consolida columnas duplicadas y rellena nulos.</li>
-<li><strong>Evita doble conteo</strong> cuando un mismo <code>KEY LOB</code> tiene varias filas (caso multi-deducible). La regla: si el monto es idéntico en todas las filas, es el mismo pago duplicado por el cruce y se cuenta una sola vez; si difiere entre filas, son pagos de capas distintas y sí se suman.</li>
-<li>Incorpora siniestros que solo existen en Contabilidad.</li>
-<li>Consolida los campos de identidad remanentes.</li>
-<li>Validación final de consistencia.</li>
-</ol>
+<ol><li>Limpia columnas duplicadas de ejecuciones anteriores (<code>_x</code>, <code>_y</code>).</li><li>Hace el cruce.</li><li>Consolida columnas duplicadas y rellena nulos.</li><li><strong>Evita doble conteo</strong> cuando un mismo <code>KEY LOB</code> tiene varias filas (caso multi-deducible). La regla: si el monto es idéntico en todas las filas, es el mismo pago duplicado por el cruce y se cuenta una sola vez; si difiere entre filas, son pagos de capas distintas y sí se suman.</li><li>Incorpora siniestros que solo existen en Contabilidad.</li><li>Consolida los campos de identidad remanentes.</li><li>Validación final de consistencia.</li></ol>
 <h2 id="bloque-4-cálculo-del-oslr-sección-6">Bloque 4 — Cálculo del OSLR (sección 6)</h2>
+<p><strong>Deducible histórico (solo pólizas legacy).</strong> Si el BDX ya no trae un siniestro, o lo trae sin deducible (típico de siniestros cerrados), el deducible del mes quedaría en cero y se perdería el dato histórico. La regla: si el BDX no aporta deducible, la reserva bruta del mes es cero, el mes anterior tenía deducible y ninguna otra fila del mismo <code>CLAIM NUMBER</code> trae deducible, se conserva el del mes anterior. Con reserva cero el OSLR no cambia; solo se evita perder el dato. En las pólizas que sí reciben BDX, el deducible del BDX siempre manda. Cada caso queda en <code>Log_Deducible_Historico.xlsx</code>. La misma regla se aplica cuando la fila del BDX reemplaza a la fila previa de un mismo <code>KEY LOB</code>.</p>
 <p>El cálculo central del proceso, en tres pasos.</p>
 <h3 id="paso-1-cálculo-base">Paso 1 — Cálculo base</h3>
 <pre><code>Cumulative CLAIMS PAID = gastos + valuación + siniestros pagados (mes anterior + mes actual)
@@ -341,89 +197,37 @@ OSLR = máximo( máximo(GROSS RESERVE − DEDUCTIBLE, 0) − Cumulative CLAIMS P
 <p>En palabras: lo que queda por pagar es la reserva menos el deducible, menos lo que ya se pagó. Nunca puede ser negativo. <strong>Las pólizas legacy quedan fuera de este cálculo.</strong></p>
 <h3 id="paso-2-verificación-contra-el-bdx">Paso 2 — Verificación contra el BDX</h3>
 <p>Se compara el OSLR calculado contra el <code>Net Reserve (USD)</code> que trae el BDX, pero <strong>solo</strong> en siniestros no legacy, abiertos (<code>STATUS = P</code>) y cuando el BDX reporta reserva neta en cero:</p>
-<ul>
-<li>Si el BDX dice cero y el cálculo dice otra cosa → gana el BDX, se fuerza a cero.</li>
-<li>Si el BDX trae cualquier otro valor (incluidos negativos) → se conserva el cálculo, para no introducir reservas negativas.</li>
-</ul>
+<ul><li>Si el BDX dice cero y el cálculo dice otra cosa → gana el BDX, se fuerza a cero.</li><li>Si el BDX trae cualquier otro valor (incluidos negativos) → se conserva el cálculo, para no introducir reservas negativas.</li></ul>
 <p>Cada ajuste queda registrado en <code>Ajustes_OSLR_vs_NetReserve.xlsx</code>.</p>
 <h3 id="paso-3-las-seis-reglas-de-zereo">Paso 3 — Las seis reglas de “zereo”</h3>
 <p>Se aplican en orden. Cada una reporta en pantalla cuántas filas afecta y cuánto dinero elimina, y <strong>cada siniestro tocado queda registrado en <code>Log_Zereo_OSLR.xlsx</code></strong> con la regla que lo movió y el OSLR antes y después. Eso permite buscar un siniestro en Excel y entender por qué su reserva quedó en cero, sin leer código.</p>
-<table>
-<colgroup>
-<col style="width: 33%" />
-<col style="width: 33%" />
-<col style="width: 33%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>#</th>
-<th>Regla</th>
-<th>Cuándo aplica</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>1</td>
-<td><strong>Ruido / redondeo</strong></td>
-<td>El OSLR remanente es insignificante (menor al umbral mínimo configurado).</td>
-</tr>
-<tr class="even">
-<td>2</td>
-<td><strong>Ajuste manual</strong></td>
-<td>El siniestro está en la lista <code>OSLR_ZERO_MANUAL</code> y la vigencia del ajuste no ha expirado.</td>
-</tr>
-<tr class="odd">
-<td>3</td>
-<td><strong>Previo y esperado en cero</strong></td>
-<td>El OSLR del mes pasado fue cero y el recálculo también da cero. Evita “resurrecciones” artificiales de reserva.</td>
-</tr>
-<tr class="even">
-<td>4</td>
-<td><strong>Legacy nulo</strong></td>
-<td>Póliza legacy abierta cuyo OSLR quedó vacío. Se fuerza a cero.</td>
-</tr>
-<tr class="odd">
-<td>5</td>
-<td><strong>Sin cambios en el mes</strong></td>
-<td>Siniestro sin movimiento contable, no nuevo, y con reserva y deducible idénticos al mes pasado. Se conserva el OSLR anterior.</td>
-</tr>
-<tr class="even">
-<td>6</td>
-<td><strong>KEY LOB duplicado</strong></td>
-<td>El mismo <code>KEY LOB</code> aparece varias veces. Si reserva y deducible son iguales en todas las filas, es duplicado del cruce y se conserva el OSLR en una sola. Si difieren, son capas de deducible distintas y se suma el OSLR en la fila principal.</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>#</th><th>Regla</th><th>Cuándo aplica</th></tr></thead><tbody><tr><td>1</td><td><strong>Ruido / redondeo</strong></td><td>El OSLR remanente es insignificante (menor al umbral mínimo configurado).</td></tr><tr><td>2</td><td><strong>Ajuste manual</strong></td><td>El siniestro está en la lista <code>OSLR_ZERO_MANUAL</code> y la vigencia del ajuste no ha expirado.</td></tr><tr><td>3</td><td><strong>Previo y esperado en cero</strong></td><td>El OSLR del mes pasado fue cero y el recálculo también da cero. Evita “resurrecciones” artificiales de reserva.</td></tr><tr><td>4</td><td><strong>Legacy nulo</strong></td><td>Póliza legacy abierta cuyo OSLR quedó vacío. Se fuerza a cero.</td></tr><tr><td>5</td><td><strong>Sin cambios en el mes</strong></td><td>Siniestro sin movimiento contable, no nuevo, y con reserva y deducible idénticos al mes pasado. Se conserva el OSLR anterior.</td></tr><tr><td>6</td><td><strong>KEY LOB duplicado</strong></td><td>El mismo <code>KEY LOB</code> aparece varias veces. Si reserva y deducible son iguales en todas las filas, es duplicado del cruce y se conserva el OSLR en una sola. Si difieren, son capas de deducible distintas y se suma el OSLR en la fila principal.</td></tr></tbody></table>
 <h3 id="blindaje-legacy">Blindaje legacy</h3>
 <p>Al terminar el cálculo, un candado estructural fuerza a que las pólizas legacy terminen con reserva y deducible congelados en el valor del mes anterior y OSLR en cero — pase lo que pase en el código anterior. Sus pagos contables <strong>sí</strong> siguen fluyendo normal, porque son movimientos de dinero reales. Se guarda una “foto” de estos valores para volver a verificarlos al final del programa.</p>
 <h2 id="bloque-5-validación-de-oslr-y-fechas-sección-7">Bloque 5 — Validación de OSLR y fechas (sección 7)</h2>
+<p>Si una póliza está en <code>EXCEPCIONES_VIGENCIA_POLIZA</code> (<code>config_marine.py</code>) —por ejemplo, un endoso que extendió la cobertura— el error “fecha de siniestro posterior al fin de la vigencia” <strong>no se reporta</strong> para esa póliza. La vigencia del catálogo no se modifica.</p>
 <p>Reporta:</p>
-<ul>
-<li>Siniestros donde el OSLR calculado difiere del esperado por más de un dólar → <code>Incidencias_OSLR.xlsx</code>.</li>
-<li>Siniestros con fechas incoherentes (siniestro posterior al reporte, fechas fuera de la vigencia de la póliza) → <code>Incidencias_fechas.xlsx</code>, con una columna que indica el tipo de error.</li>
-</ul>
+<ul><li>Siniestros donde el OSLR calculado difiere del esperado por más de un dólar → <code>Incidencias_OSLR.xlsx</code>.</li><li>Siniestros con fechas incoherentes (siniestro posterior al reporte, fechas fuera de la vigencia de la póliza) → <code>Incidencias_fechas.xlsx</code>, con una columna que indica el tipo de error.</li></ul>
 <p>Los siniestros que solo vienen de Contabilidad se excluyen de estas validaciones, porque no tienen fechas.</p>
-<h2 id="bloque-6-validación-empírica-del-oslr-sección-7.5">Bloque 6 — Validación empírica del OSLR (sección 7.5)</h2>
+<h2 id="bloque-6-validación-empírica-del-oslr-sección-7-5">Bloque 6 — Validación empírica del OSLR (sección 7.5)</h2>
 <p>Una verificación estadística basada en el comportamiento histórico:</p>
-<ul>
-<li>Cuando el OSLR es mayor a cero, en el 98% de los casos el siniestro <strong>no se ha pagado</strong> y fue reportado hace menos de dos años.</li>
-<li>Cuando el OSLR es cero, normalmente el siniestro ya se pagó o es antiguo.</li>
-</ul>
+<ul><li>Cuando el OSLR es mayor a cero, en el 98% de los casos el siniestro <strong>no se ha pagado</strong> y fue reportado hace menos de dos años.</li><li>Cuando el OSLR es cero, normalmente el siniestro ya se pagó o es antiguo.</li></ul>
 <p>Los registros que no siguen este patrón se marcan como <strong>atípicos</strong> en <code>Incidencias_OSLR_Patron_Empirico.xlsx</code>. No significa que estén mal — significa que vale la pena mirarlos.</p>
 <h2 id="bloque-7-ajustes-finales-sección-8">Bloque 7 — Ajustes finales (sección 8)</h2>
 <p>Rellena nulos remanentes, estandariza los nombres de pólizas y de subsidiarias (quita “PEMEX”, espacios extra, variantes de escritura), elimina columnas auxiliares y ordena la base.</p>
-<p>Cierra volviendo a comparar las pólizas legacy contra la foto tomada en el bloque 4. Si algo las movió, el proceso se detiene.</p>
+<p>Cierra volviendo a comparar las pólizas legacy contra la foto tomada en el bloque 4. Si algo las movió, el proceso se detiene. Además se repite la <strong>guardia contra la referencia fija</strong> (<code>REF_LEGACY_202509.xlsx</code>) del programa 1, fila por fila, que detecta también filas legacy perdidas o con reserva o deducible distintos.</p>
 <h2 id="bloque-8-validación-de-pagos-y-exportación-secciones-8-y-9">Bloque 8 — Validación de pagos y exportación (secciones 8 y 9)</h2>
 <p>Antes de exportar, valida que los pagos cuadren por <code>KEY LOB</code>. Si pasa, exporta la base final a Excel y pickle.</p>
 <h2 id="bloque-9-validación-oslr-contra-bdx-sección-10">Bloque 9 — Validación OSLR contra BDX (sección 10)</h2>
 <p>Un reporte de cierre que compara, a nivel póliza, el OSLR calculado contra el del BDX. Lee el archivo <code>OSLR {AñoMes}.xlsx</code> (único insumo externo de este bloque) y genera <code>Validacion_OSLR_{AñoMes}.xlsx</code> con cuatro hojas: <strong>Validación</strong>, <strong>Detalle BDX</strong>, <strong>Log Zereo OSLR</strong> y <strong>Zereos por Póliza</strong>.</p>
 <p>Si falta el archivo de BDX, avisa por consola pero no afecta la base ya exportada.</p>
 <hr />
-<h1 id="programa-3-validaciones-contables-marine">6. Programa 3 — Validaciones Contables Marine</h1>
+<h1 id="7-programa-3-validaciones-contables-marine">7. Programa 3 — Validaciones Contables Marine</h1>
 <p><strong>Objetivo:</strong> confirmar que la base final coincide con lo que dice Contabilidad, tanto en reservas como en pagos. Es un programa de <strong>control</strong>: no modifica nada, solo compara y reporta.</p>
 <p><strong>Insumos:</strong> la base final del programa 2, el archivo <code>OSLR {AñoMes}.xlsx</code> y <code>Payments_{AñoMes}.xlsx</code>.</p>
 <p><strong>Salida:</strong> <code>Validaciones/{AñoMes}/{AñoMes}_Validaciones_Contables_Marine.xlsx</code>, con dos hojas.</p>
 <h2 id="bloque-1-configuración-secciones-1-a-3">Bloque 1 — Configuración (secciones 1 a 3)</h2>
+<p><strong>Cambio importante:</strong> los acumulados del pivote (diciembre del año anterior) ya <strong>no están escritos a mano</strong> en el notebook. Ahora se leen del archivo <code>Payments_{AñoMes_piv}.xlsx</code> de la carpeta de Contabilidad de ese periodo (hojas AE, CL y VA), igual que se hace con el mes corriente. Por eso, al cambiar de año <strong>debe existir</strong> la carpeta <code>Contabilidad/{AñoMes_piv}</code> con su <code>Payments</code>; si falta, esta validación se rompe (en el corredor, el programa 3 queda como aviso y el proceso sigue).</p>
 <p>Además del periodo actual y el anterior, aquí se define <code>AñoMes_piv</code> — diciembre del año pasado, que sirve como punto de partida para los acumulados del ejercicio.</p>
 <p>Carga la base final, el archivo de OSLR contable y las tres hojas de pagos.</p>
 <h2 id="bloque-2-preparación-de-datos-sección-4">Bloque 2 — Preparación de datos (sección 4)</h2>
@@ -434,331 +238,78 @@ OSLR = máximo( máximo(GROSS RESERVE − DEDUCTIBLE, 0) − Cumulative CLAIMS P
 <p>Cruza la reserva pendiente de la base actuarial contra la de Contabilidad, por póliza y cobertura. Marca las llaves que no encuentran par en la otra fuente y calcula la diferencia en pesos. Resultado: hoja <strong>Validacion OSLR</strong>.</p>
 <h2 id="bloque-4-validación-de-pagos-sección-6">Bloque 4 — Validación de pagos (sección 6)</h2>
 <p>Compara los pagos en tres momentos:</p>
-<ul>
-<li><strong>Acumulado al cierre del año anterior</strong> (base pivote).</li>
-<li><strong>Acumulado de la base actuarial</strong> al mes en curso.</li>
-<li><strong>Movimientos del mes</strong> según los archivos de Contabilidad.</li>
-</ul>
+<ul><li><strong>Acumulado al cierre del año anterior</strong> (base pivote).</li><li><strong>Acumulado de la base actuarial</strong> al mes en curso.</li><li><strong>Movimientos del mes</strong> según los archivos de Contabilidad.</li></ul>
 <p>La suma del pivote más los movimientos debe dar el acumulado. Resultado: hoja <strong>Validacion PAGOS</strong>.</p>
 <h2 id="bloque-5-exportación-sección-7">Bloque 5 — Exportación (sección 7)</h2>
 <p>Redondea a dos decimales y escribe el archivo con las dos hojas.</p>
 <hr />
-<h1 id="programa-4-limpieza-de-datos-marine">7. Programa 4 — Limpieza de Datos Marine</h1>
+<h1 id="8-programa-4-limpieza-de-datos-marine">8. Programa 4 — Limpieza de Datos Marine</h1>
 <p><strong>Objetivo:</strong> dejar la base lista para consumo humano y para el tablero: textos estandarizados, sin duplicados, con ubicación geográfica identificada.</p>
 <p><strong>Insumo:</strong> <code>{AñoMes}_Siniestros_Marine.xlsx</code> (salida del programa 2).</p>
 <p><strong>Salidas:</strong> <code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code>, guardado en <strong>dos ubicaciones</strong> de OneDrive:</p>
-<ul>
-<li>La carpeta de base actuarial (`06. DATABASE / 03 Transporte, Carga &amp; Embarcaciones / 02 Bases Actuarial`).</li>
-<li>La carpeta de trabajo del área (<code>Transporte, Carga y Embarcaciones / {año} / {periodo}</code>).</li>
-</ul>
+<ul><li>La carpeta de base actuarial (<code>06. DATABASE / 03 Transporte, Carga &amp; Embarcaciones / 02 Bases Actuarial</code>).</li><li>La carpeta de trabajo del área (<code>Transporte, Carga y Embarcaciones / {año} / {periodo}</code>).</li></ul>
 <h2 id="bloque-1-carga-y-preparación-secciones-1-a-2">Bloque 1 — Carga y preparación (secciones 1 a 2)</h2>
 <p>Carga el archivo del periodo, deduce año y mes del propio nombre del archivo, crea las carpetas de salida, elimina filas completamente vacías y agrega la columna <code>MES CARGA</code>.</p>
 <h2 id="bloque-2-tratamiento-de-nulos-y-herencia-sección-3">Bloque 2 — Tratamiento de nulos y herencia (sección 3)</h2>
 <p>Cuando un campo viene vacío, el programa intenta deducirlo antes de rendirse:</p>
-<ol type="1">
-<li><strong>Mapeo:</strong> si <code>LoB-Inward</code> está vacío pero <code>COVER</code> tiene un valor válido, lo deduce del catálogo.</li>
-<li><strong>Herencia por siniestro:</strong> si un siniestro tiene varias filas y solo una trae la línea de negocio, la cobertura o las fechas de póliza, ese valor se propaga a las demás filas del mismo siniestro.</li>
-<li><strong>Reconstrucción de llaves:</strong> <code>CLAIMS-ID</code> y <code>KEY LOB</code> se vuelven a armar cuando quedaron dañadas.</li>
-<li>Solo si después de todo eso el campo sigue vacío, se marca como <code>NO ESPECIFICADO</code>.</li>
-</ol>
+<ol><li><strong>Mapeo:</strong> si <code>LoB-Inward</code> está vacío pero <code>COVER</code> tiene un valor válido, lo deduce del catálogo.</li><li><strong>Herencia por siniestro:</strong> si un siniestro tiene varias filas y solo una trae la línea de negocio, la cobertura o las fechas de póliza, ese valor se propaga a las demás filas del mismo siniestro.</li><li><strong>Reconstrucción de llaves:</strong> <code>CLAIMS-ID</code> y <code>KEY LOB</code> se vuelven a armar cuando quedaron dañadas.</li><li>Solo si después de todo eso el campo sigue vacío, se marca como <code>NO ESPECIFICADO</code>.</li></ol>
 <h2 id="bloque-3-limpieza-por-columna-sección-3-continuación">Bloque 3 — Limpieza por columna (sección 3, continuación)</h2>
-<ul>
-<li><strong>Número de póliza y de siniestro:</strong> quita el <code>.0</code> que Excel agrega a los números, las comillas simples y los espacios.</li>
-<li><strong>Descripción y cobertura:</strong> mayúsculas, sin acentos, sin puntuación ruidosa.</li>
-<li><strong>Columnas de relleno fijo:</strong> lo que quede vacío se marca como <code>NO ESPECIFICADO</code>.</li>
-</ul>
+<ul><li><strong>Número de póliza y de siniestro:</strong> quita el <code>.0</code> que Excel agrega a los números, las comillas simples y los espacios.</li><li><strong>Descripción y cobertura:</strong> mayúsculas, sin acentos, sin puntuación ruidosa.</li><li><strong>Columnas de relleno fijo:</strong> lo que quede vacío se marca como <code>NO ESPECIFICADO</code>.</li></ul>
 <h2 id="bloque-4-validación-de-status-sección-3-continuación">Bloque 4 — Validación de STATUS (sección 3, continuación)</h2>
 <p>El estado del siniestro es crítico, así que tiene tratamiento especial:</p>
-<ol type="1">
-<li>Normaliza la escritura y detecta los que vienen vacíos o inválidos.</li>
-<li><strong>Rescate:</strong> busca el estado faltante primero en el BDX crudo del periodo, y si no lo encuentra, en las bases procesadas de hasta 12 meses atrás.</li>
-<li>Si aun así queda algún siniestro sin estado, genera un reporte y <strong>detiene la ejecución</strong>. No se publica una base con estados desconocidos.</li>
-<li><strong>Coherencia financiera</strong> (solo para pólizas NCGL-070):
-<ul>
-<li><code>C</code> (cancelado) → pagos en cero y OSLR en cero.</li>
-<li><code>T</code> (abierto) → OSLR mayor a cero.</li>
-<li><code>P</code> (pagado) → pagos mayores a cero y OSLR en cero.</li>
-</ul>
-Si hay violaciones, se reportan y el programa ofrece releer el archivo tras corregir el BDX.</li>
-<li>Regla adicional: si el estado es <code>P</code> y el OSLR es mayor a cero sin justificación documentada, el OSLR se pone en cero y se deja la nota.</li>
-</ol>
-<h2 id="bloque-5-clasificador-de-ubicaciones-sección-3.2">Bloque 5 — Clasificador de ubicaciones (sección 3.2)</h2>
+<ol><li>Normaliza la escritura y detecta los que vienen vacíos o inválidos.</li><li><strong>Rescate:</strong> busca el estado faltante primero en el BDX crudo del periodo, y si no lo encuentra, en las bases procesadas de hasta 12 meses atrás.</li><li>Si aun así queda algún siniestro sin estado, genera un reporte y <strong>detiene la ejecución</strong>. No se publica una base con estados desconocidos.<ul><li><code>C</code> (cancelado) → pagos en cero y OSLR en cero.</li><li><code>T</code> (abierto) → sin montos negativos (ni pagos ni OSLR menores a cero).</li><li><code>P</code> (pagado) → pagos mayores a cero y OSLR en cero.</li></ul></li><li>Si hay violaciones, se reportan y el programa ofrece releer el archivo tras corregir el BDX.</li><li>Regla adicional: si el estado es <code>P</code> y el OSLR es mayor a cero sin justificación documentada, el OSLR se pone en cero y se deja la nota.</li></ol>
+<h2 id="bloque-5-clasificador-de-ubicaciones-sección-3-2">Bloque 5 — Clasificador de ubicaciones (sección 3.2)</h2>
 <p>La columna <code>LOCATION</code> viene como texto libre (“KM 45 AUTOPISTA MEXICO-QUERETARO”, “TAD SALINA CRUZ”, “GOLFO DE MEXICO”). Este bloque deduce <strong>estado</strong> y <strong>país</strong> en una cascada de ocho etapas, deteniéndose en la primera que acierte:</p>
-<ol type="1">
-<li>Ubicaciones internacionales por palabra clave.</li>
-<li>Nombre de estado escrito explícitamente.</li>
-<li>Abreviaturas de estado.</li>
-<li>Autopistas y rutas conocidas.</li>
-<li>Ciudades y municipios (catálogo extenso, estado por estado).</li>
-<li>Terminales PEMEX: TAD, TAR, TASP, ASA y terminales marítimas.</li>
-<li>Instalaciones PEMEX: refinerías, plataformas, complejos.</li>
-<li>Coincidencia aproximada (<em>fuzzy</em>) como último recurso, para tolerar erratas.</li>
-</ol>
+<ol><li>Ubicaciones internacionales por palabra clave.</li><li>Nombre de estado escrito explícitamente.</li><li>Abreviaturas de estado.</li><li>Autopistas y rutas conocidas.</li><li>Ciudades y municipios (catálogo extenso, estado por estado).</li><li>Terminales PEMEX: TAD, TAR, TASP, ASA y terminales marítimas.</li><li>Instalaciones PEMEX: refinerías, plataformas, complejos.</li><li>Coincidencia aproximada (<em>fuzzy</em>) como último recurso, para tolerar erratas.</li></ol>
 <p>Incluye salvaguardas contra falsos positivos: palabras cortas ambiguas no disparan una clasificación internacional si el texto tiene otras señales de México. Los resultados se cachean, así que ubicaciones repetidas se resuelven una sola vez.</p>
-<h2 id="bloque-6-duplicados-sección-3.3">Bloque 6 — Duplicados (sección 3.3)</h2>
+<h2 id="bloque-6-duplicados-sección-3-3">Bloque 6 — Duplicados (sección 3.3)</h2>
 <p>El caso más delicado del programa: un mismo siniestro puede aparecer en varias filas, y hay que decidir cuál conservar sin perder dinero. La lógica, en orden:</p>
-<ol type="1">
-<li><strong>Mismo <code>KEY LOB</code> → siempre se fusionan</strong> en una sola fila. Son el mismo registro partido por el cruce contable. Los pagos se suman contando <strong>solo los valores únicos distintos de cero</strong>, para no duplicar un monto que ya venía repetido. La fila base se elige por completitud, pero si alguna trae reserva real, la base sale forzosamente de esas.</li>
-<li><strong><code>KEY LOB</code> distinto (multi-deducible legítimo) → gana la fila con pagos reales</strong>, en cualquiera de los tres conceptos (siniestros, gastos o valuación).</li>
-<li>Si hay conflicto entre estado <code>P</code> y <code>C</code>, prevalece <code>C</code>.</li>
-<li>Después se desempata sucesivamente por deducible, definición financiera, pagos, presencia de reserva, estado, valores numéricos, completitud de campos y, al final, un criterio de desempate fijo.</li>
-</ol>
-<p>Al terminar corre una <strong>auditoría de colapso</strong>: compara el estado antes y después de la deduplicación y reporta cuántas filas se fusionaron y si algún monto se movió.</p>
+<ol><li><strong>Mismo <code>KEY LOB</code> → siempre se fusionan</strong> en una sola fila. La reserva bruta y el deducible se tratan igual que los pagos: se suman los valores <strong>únicos distintos de cero</strong> (redondeados a centavos). Si la reserva viene repetida igual en las filas, cuenta una vez; si las filas traen montos distintos (capas reales del mismo <code>KEY LOB</code>), se suman. Antes solo se tomaba la de la fila base y se perdía en silencio la reserva de las demás. Son el mismo registro partido por el cruce contable. Los pagos se suman contando <strong>solo los valores únicos distintos de cero</strong>, para no duplicar un monto que ya venía repetido. La fila base se elige por completitud, pero si alguna trae reserva real, la base sale forzosamente de esas.</li><li><strong><code>KEY LOB</code> distinto (multi-deducible legítimo) → gana la fila con pagos reales</strong>, en cualquiera de los tres conceptos (siniestros, gastos o valuación).</li><li>Si hay conflicto entre estado <code>P</code> y <code>C</code>, prevalece <code>C</code>.</li><li>Después se desempata sucesivamente por deducible, definición financiera, pagos, presencia de reserva, estado, valores numéricos, completitud de campos y, al final, un criterio de desempate fijo.</li></ol>
+<p>Al terminar corre dos <strong>auditorías de colapso</strong>: una compara los pagos antes y después de la deduplicación, y otra (<code>auditar_reservas_colapso</code>) verifica que no se haya perdido <code>GROSS RESERVE</code> ni <code>DEDUCTIBLE</code>; si algún siniestro pierde más de un dólar, <strong>detiene la ejecución</strong>.</p>
+<p><strong>Las pólizas legacy no entran a este proceso.</strong> Se apartan antes del colapso y se reincorporan intactas al final, porque no reciben BDX nuevo y ni la fusión, ni la eliminación de filas en ceros, ni el borrado de duplicados deben tocarlas.</p>
 <p>Finalmente elimina las filas que quedaron con todos los importes en cero, siempre que otra fila del mismo siniestro tenga la misma cobertura (es decir, que no se pierda información).</p>
 <h2 id="bloque-7-exportación-sección-4">Bloque 7 — Exportación (sección 4)</h2>
 <p>Antes de exportar:</p>
-<ul>
-<li><strong>Elimina columnas de trabajo:</strong> todas las que terminan en un periodo (<code>GROSS RESERVE 202504</code>) y las auxiliares del proceso (<code>Monthly</code>, <code>KEY DED</code>, <code>FLAG CONTA</code>, columnas <code>BDX</code>, observaciones internas).</li>
-<li><strong>Valida:</strong> imprime total de registros, siniestros únicos y la distribución de estado, cobertura y línea de negocio; alerta si quedan nulos en campos clave.</li>
-<li>Redondea a dos decimales y escribe el archivo en las dos rutas de OneDrive.</li>
-</ul>
+<ul><li><strong>Elimina columnas de trabajo:</strong> todas las que terminan en un periodo (<code>GROSS RESERVE 202504</code>) y las auxiliares del proceso (<code>Monthly</code>, <code>KEY DED</code>, <code>FLAG CONTA</code>, columnas <code>BDX</code>, observaciones internas).</li><li><strong>Valida:</strong> imprime total de registros, siniestros únicos y la distribución de estado, cobertura y línea de negocio; alerta si quedan nulos en campos clave.</li><li>Redondea a dos decimales y escribe el archivo en las dos rutas de OneDrive.</li></ul>
 <hr />
-<h1 id="programa-5-actualización-de-tablas-marine">8. Programa 5 — Actualización de Tablas Marine</h1>
+<h1 id="9-programa-5-actualización-de-tablas-marine">9. Programa 5 — Actualización de Tablas Marine</h1>
 <p><strong>Objetivo:</strong> publicar la base del mes en SQL Server, para que la consuman los reportes y dashboards.</p>
 <p><strong>Insumo:</strong> <code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code> (salida del programa 4).</p>
-<p><strong>Destino:</strong> dos servidores en paralelo — <strong>Azure</strong> (<code>ikaldb.database.windows.net</code>, base <code>actuarial</code>) y <strong>local</strong> (<code>SQLEXPRESS</code>). Ambos se actualizan con el mismo contenido.</p>
+<p><strong>Destino:</strong> la base de datos <strong>local</strong> (<code>SQLEXPRESS</code>). La carga a Azure está <strong>desactivada</strong>: el código queda comentado en el notebook por si algún día se reactiva.</p>
 <h2 id="las-dos-tablas">Las dos tablas</h2>
-<table>
-<colgroup>
-<col style="width: 50%" />
-<col style="width: 50%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Tabla</th>
-<th>Comportamiento</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>transporte</code></td>
-<td>Se <strong>reemplaza</strong> cada mes. Siempre contiene únicamente el mes más reciente.</td>
-</tr>
-<tr class="even">
-<td><code>transportehist</code></td>
-<td>Se <strong>acumula</strong>. Cada mes se insertan las filas nuevas; la columna <code>activo</code> vale <code>1</code> para el mes más reciente y <code>0</code> para los anteriores.</td>
-</tr>
-</tbody>
-</table>
+<table><thead><tr><th>Tabla</th><th>Comportamiento</th></tr></thead><tbody><tr><td><code>transporte</code></td><td>Se <strong>reemplaza</strong> cada mes. Siempre contiene únicamente el mes más reciente.</td></tr><tr><td><code>transportehist</code></td><td>Se <strong>acumula</strong>. Cada mes se insertan las filas nuevas; la columna <code>activo</code> vale <code>1</code> para el mes más reciente y <code>0</code> para los anteriores.</td></tr></tbody></table>
 <h2 id="bloque-1-conexiones-sección-2">Bloque 1 — Conexiones (sección 2)</h2>
-<p>Establece las dos conexiones vía ODBC Driver 17. Azure usa usuario y contraseña; la local usa autenticación de Windows.</p>
-<blockquote>
-<p><strong>Nota de seguridad:</strong> la credencial de Azure está escrita directamente en el notebook. Conviene moverla a una variable de entorno o a <code>config_marine.py</code> para no exponerla en el archivo ni en el historial de git.</p>
-</blockquote>
+<p>Establece la conexión local vía ODBC Driver 17 con autenticación de Windows.</p>
+<blockquote><p><strong>Nota de seguridad:</strong> las versiones anteriores del notebook traían escrita la credencial de Azure. Ya no está en el archivo actual, pero sigue en el historial de git; conviene cambiar esa contraseña en Azure.</p></blockquote>
 <h2 id="bloque-2-carga-y-limpieza-opcional-sección-3">Bloque 2 — Carga y limpieza opcional (sección 3)</h2>
-<p>Lee el Excel del periodo. Incluye una función <code>limpiar_tablas_transporte()</code> que vacía ambas tablas por completo — está <strong>desactivada por defecto</strong> (<code>ejecutar=False</code>) y solo debe activarse para una recarga total.</p>
+<p>Lee el Excel del periodo. Incluye una función <code>limpiar_tablas_transporte()</code> que vacía las tablas por completo — está <strong>desactivada por defecto</strong> (<code>ejecutar=False</code>) y solo debe activarse para una recarga total.</p>
 <h2 id="bloque-3-carga-de-transporte-sección-4">Bloque 3 — Carga de <code>transporte</code> (sección 4)</h2>
 <p>Valida que el periodo tenga formato correcto y que el DataFrame no venga vacío, luego reemplaza la tabla con el mes actual.</p>
 <p>Detalle técnico relevante: los nombres de columna con caracteres especiales (<code>INWARD POLICY N°</code>, <code>CLAIMS-ID</code>, <code>ATTRITIONAL/LARGE</code>, <code>LoB-Inward</code>) rompen la inserción estándar de SQL Server. Por eso se renombran temporalmente durante el <code>INSERT</code> y la tabla conserva los nombres originales mediante una cláusula de columnas explícita.</p>
 <h2 id="bloque-4-carga-de-transportehist-sección-5">Bloque 4 — Carga de <code>transportehist</code> (sección 5)</h2>
 <p>La carga histórica, en cinco pasos:</p>
-<ol type="1">
-<li><strong>Lee la estructura</strong> de la tabla en SQL y verifica que Azure y local tengan esquemas idénticos.</li>
-<li><strong>Prepara los datos:</strong> convierte fechas y trunca textos que excedan el largo de la columna, dejando registro de cada valor ajustado.</li>
-<li><strong>Carga a una tabla temporal.</strong></li>
-<li><strong>Carga atómica</strong> (todo o nada, una transacción por servidor):
-<ul>
-<li>Cuenta las filas actuales.</li>
-<li>Borra el mes si ya existía — así el programa se puede volver a correr sin duplicar.</li>
-<li>Marca los meses anteriores con <code>activo = 0</code>.</li>
-<li>Inserta el mes nuevo desde la temporal.</li>
-<li>Valida la integridad dentro de la misma transacción; si algo no cuadra, revierte todo.</li>
-</ul></li>
-<li><strong>Resumen y limpieza</strong> de las tablas temporales.</li>
-</ol>
+<ol><li><strong>Lee la estructura</strong> de la tabla en SQL (tipos y largos de columna).</li><li><strong>Prepara los datos:</strong> convierte fechas y trunca textos que excedan el largo de la columna, dejando registro de cada valor ajustado.</li><li><strong>Carga a una tabla temporal.</strong></li><li><strong>Carga atómica en <code>transportehist</code></strong>, en una sola transacción:<ul><li>Cuenta las filas actuales.</li><li>Borra el mes si ya existía — así el programa se puede volver a correr sin duplicar.</li><li>Marca los meses anteriores con <code>activo = 0</code>.</li><li>Inserta el mes nuevo desde la temporal.</li><li>Valida la integridad dentro de la misma transacción (filas antes + insertadas = filas esperadas después); si algo no cuadra, revierte todo.</li></ul></li><li><strong>Resumen y limpieza</strong> de las tablas temporales. El resumen muestra cuántos registros hay con <code>activo = 1</code> (mes más reciente) y con <code>activo = 0</code> (histórico).</li></ol>
 <hr />
-<h1 id="checklist-mensual">9. Checklist mensual</h1>
+<h1 id="10-checklist-mensual">10. Checklist mensual</h1>
 <p><strong>Antes de empezar</strong></p>
-<ul class="task-list">
-<li><input type="checkbox" disabled="" />
-Los BDX del mes están en <code>Insumos/{AñoMes}/</code> con los nombres que espera el programa 1.</li>
-<li><input type="checkbox" disabled="" />
-<code>Payments_{AñoMes}.xlsx</code> y <code>OSLR {AñoMes}.xlsx</code> están en la carpeta de Contabilidad.</li>
-<li><input type="checkbox" disabled="" />
-La base procesada del mes anterior existe y es la versión final.</li>
-</ul>
-<p><strong>Durante la ejecución</strong></p>
-<ul class="task-list">
-<li><input type="checkbox" disabled="" />
-Programa 1: <code>AñoMes</code> y <code>AñoMes_ant</code> actualizados. Revisar el reporte de coberturas huérfanas y los tres archivos de validación.</li>
-<li><input type="checkbox" disabled="" />
-Programa 2: revisar <code>Log_Zereo_OSLR.xlsx</code> — es la explicación de por qué cada reserva quedó donde quedó.</li>
-<li><input type="checkbox" disabled="" />
-Programa 3: revisar las dos hojas del archivo de validaciones contables; las diferencias deben tener explicación.</li>
-<li><input type="checkbox" disabled="" />
-Programa 4: si se detiene por STATUS faltante, corregir el BDX y volver a correr desde ese punto.</li>
-<li><input type="checkbox" disabled="" />
-Programa 5: confirmar que el conteo de filas insertadas coincide en Azure y en local.</li>
-</ul>
+<ul><li>Los BDX del mes están en <code>Insumos/{AñoMes}/</code> con los nombres que esperan los programas 0 y 1.</li><li>Contabilidad ya dejó los <code>AP AE / CL / VA vf</code> del mes en la nube (el proceso los copia solo).</li><li>La base procesada del mes anterior existe y es la versión final.</li><li>Si es enero, existe <code>Contabilidad/{AñoMes_piv}</code> (diciembre del año anterior) con su <code>Payments</code>.</li></ul>
+<p><strong>Correr</strong></p>
+<ul><li><code>python run_actualizacion_marine.py AAAAMM</code>, o con <code>--modo pantalla</code> si no se quiere enviar correo.</li></ul>
+<p><strong>Durante la ejecución (qué revisar en cada programa)</strong></p>
+<ul><li>Programa 0: que no falten archivos BDX y que no haya avisos de pólizas sin número o duplicadas en el OSLR.</li><li>Programa 1: reporte de coberturas huérfanas y los tres archivos de validación.</li><li>Programa 2: revisar <code>Log_Zereo_OSLR.xlsx</code> — es la explicación de por qué cada reserva quedó donde quedó — y <code>Log_Deducible_Historico.xlsx</code>.</li><li>Programa 3: revisar las dos hojas del archivo de validaciones contables; las diferencias deben tener explicación.</li><li>Programa 4: si se detiene por STATUS faltante, corregir el BDX y volver a correr con <code>--desde 4</code>.</li><li>Programa 5: confirmar en el resumen que <code>activo = 1</code> tiene los registros del mes y que la transacción cerró bien.</li></ul>
 <p><strong>Al cerrar</strong></p>
-<ul class="task-list">
-<li><input type="checkbox" disabled="" />
-La base publicada está en las dos rutas de OneDrive.</li>
-<li><input type="checkbox" disabled="" />
-Las incidencias del mes quedaron archivadas en <code>Incidencias/{AñoMes}/</code>.</li>
-</ul>
+<ul><li>El correo de estado dice <code>OK</code> (o <code>OK CON AVISOS</code> y se entiende el aviso).</li><li>La base publicada está en las dos rutas de OneDrive.</li><li>Las incidencias del mes quedaron archivadas en <code>Incidencias/{AñoMes}/</code>.</li></ul>
 <hr />
-<h1 id="archivos-que-genera-el-proceso">10. Archivos que genera el proceso</h1>
-<table>
-<colgroup>
-<col style="width: 33%" />
-<col style="width: 33%" />
-<col style="width: 33%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Archivo</th>
-<th>Programa</th>
-<th>Para qué sirve</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td><code>{AñoMes}_BDX_Marine.xlsx</code></td>
-<td>1</td>
-<td>Respaldo del BDX consolidado, antes de cualquier cruce.</td>
-</tr>
-<tr class="even">
-<td><code>Huerfanos_COVER_{AñoMes}.xlsx</code></td>
-<td>1</td>
-<td>Coberturas que no se pudieron clasificar.</td>
-</tr>
-<tr class="odd">
-<td><code>no_cruzan.xlsx</code></td>
-<td>1</td>
-<td>Siniestros presentes en una base y ausentes en la otra.</td>
-</tr>
-<tr class="even">
-<td><code>Validacion_deducible.xlsx</code></td>
-<td>1</td>
-<td>Deducibles que cambiaron respecto al mes anterior.</td>
-</tr>
-<tr class="odd">
-<td><code>Validacion_GR.xlsx</code></td>
-<td>1</td>
-<td>Reservas brutas que cambiaron teniendo pagos y reserva abierta.</td>
-</tr>
-<tr class="even">
-<td><code>bd_update.xlsx</code> / <code>.pkl</code></td>
-<td>1</td>
-<td>Base intermedia, sin información contable.</td>
-</tr>
-<tr class="odd">
-<td><code>CLAIMS_SIN_POLIZA_VIGENTE_{AñoMes}.xlsx</code></td>
-<td>2</td>
-<td>Pagos sobre pólizas no declaradas en el BDX.</td>
-</tr>
-<tr class="even">
-<td><code>Ajustes_OSLR_vs_NetReserve.xlsx</code></td>
-<td>2</td>
-<td>OSLR corregidos usando la reserva neta del BDX.</td>
-</tr>
-<tr class="odd">
-<td><code>Log_Zereo_OSLR.xlsx</code></td>
-<td>2</td>
-<td>Qué regla puso en cero la reserva de cada siniestro.</td>
-</tr>
-<tr class="even">
-<td><code>Incidencias_OSLR.xlsx</code></td>
-<td>2</td>
-<td>Diferencias de OSLR mayores a un dólar.</td>
-</tr>
-<tr class="odd">
-<td><code>Incidencias_fechas.xlsx</code></td>
-<td>2</td>
-<td>Fechas incoherentes, con el tipo de error.</td>
-</tr>
-<tr class="even">
-<td><code>Incidencias_OSLR_Patron_Empirico.xlsx</code></td>
-<td>2</td>
-<td>Reservas que se salen del patrón histórico.</td>
-</tr>
-<tr class="odd">
-<td><code>Validacion_OSLR_{AñoMes}.xlsx</code></td>
-<td>2</td>
-<td>Comparación OSLR contra BDX a nivel póliza (4 hojas).</td>
-</tr>
-<tr class="even">
-<td><code>{AñoMes}_Siniestros_Marine.xlsx</code> / <code>.pkl</code></td>
-<td>2</td>
-<td><strong>Base final calculada.</strong></td>
-</tr>
-<tr class="odd">
-<td><code>{AñoMes}_Validaciones_Contables_Marine.xlsx</code></td>
-<td>3</td>
-<td>Validación de OSLR y de pagos contra Contabilidad.</td>
-</tr>
-<tr class="even">
-<td><code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code></td>
-<td>4</td>
-<td><strong>Base publicable</strong>, limpia y deduplicada.</td>
-</tr>
-<tr class="odd">
-<td>Tablas <code>transporte</code> / <code>transportehist</code></td>
-<td>5</td>
-<td>Base en SQL Server para reportes y dashboards.</td>
-</tr>
-</tbody>
-</table>
+<h1 id="11-archivos-que-genera-el-proceso">11. Archivos que genera el proceso</h1>
+<table><thead><tr><th>Archivo</th><th>Programa</th><th>Para qué sirve</th></tr></thead><tbody><tr><td><code>Payments_{AñoMes}.xlsx</code></td><td>0</td><td>Pagos de Contabilidad (pestañas AE, CL y VA) en un solo libro.</td></tr><tr><td><code>OSLR {AñoMes}.xlsx</code></td><td>0</td><td>Reserva neta por póliza y cobertura según los BDX.</td></tr><tr><td><code>{AñoMes}_BDX_Marine.xlsx</code></td><td>1</td><td>Respaldo del BDX consolidado, antes de cualquier cruce.</td></tr><tr><td><code>Huerfanos_COVER_{AñoMes}.xlsx</code></td><td>1</td><td>Coberturas que no se pudieron clasificar.</td></tr><tr><td><code>no_cruzan.xlsx</code></td><td>1</td><td>Siniestros presentes en una base y ausentes en la otra.</td></tr><tr><td><code>Validacion_deducible.xlsx</code></td><td>1</td><td>Deducibles que cambiaron respecto al mes anterior.</td></tr><tr><td><code>Validacion_GR.xlsx</code></td><td>1</td><td>Reservas brutas que cambiaron teniendo pagos y reserva abierta.</td></tr><tr><td><code>bd_update.xlsx</code> / <code>.pkl</code></td><td>1</td><td>Base intermedia, sin información contable.</td></tr><tr><td><code>CLAIMS_SIN_POLIZA_VIGENTE_{AñoMes}.xlsx</code></td><td>2</td><td>Pagos sobre pólizas no declaradas en el BDX.</td></tr><tr><td><code>Ajustes_OSLR_vs_NetReserve.xlsx</code></td><td>2</td><td>OSLR corregidos usando la reserva neta del BDX.</td></tr><tr><td><code>Log_Deducible_Historico.xlsx</code></td><td>2</td><td>Siniestros legacy a los que se conservó el deducible del mes anterior.</td></tr><tr><td><code>Log_Zereo_OSLR.xlsx</code></td><td>2</td><td>Qué regla puso en cero la reserva de cada siniestro.</td></tr><tr><td><code>Incidencias_OSLR.xlsx</code></td><td>2</td><td>Diferencias de OSLR mayores a un dólar.</td></tr><tr><td><code>Incidencias_fechas.xlsx</code></td><td>2</td><td>Fechas incoherentes, con el tipo de error.</td></tr><tr><td><code>Incidencias_OSLR_Patron_Empirico.xlsx</code></td><td>2</td><td>Reservas que se salen del patrón histórico.</td></tr><tr><td><code>Validacion_OSLR_{AñoMes}.xlsx</code></td><td>2</td><td>Comparación OSLR contra BDX a nivel póliza (4 hojas).</td></tr><tr><td><code>{AñoMes}_Siniestros_Marine.xlsx</code> / <code>.pkl</code></td><td>2</td><td><strong>Base final calculada.</strong></td></tr><tr><td><code>{AñoMes}_Validaciones_Contables_Marine.xlsx</code></td><td>3</td><td>Validación de OSLR y de pagos contra Contabilidad.</td></tr><tr><td><code>{AñoMes}_Siniestros_Marine_PROCESADO.xlsx</code></td><td>4</td><td><strong>Base publicable</strong>, limpia y deduplicada.</td></tr><tr><td>Tablas <code>transporte</code> / <code>transportehist</code></td><td>5</td><td>Base en SQL Server para reportes y dashboards.</td></tr><tr><td><code>ejecuciones_marine/&lt;periodo&gt;/*.ipynb</code></td><td>todos</td><td>Cada notebook ejecutado, con sus salidas, para revisar qué pasó.</td></tr><tr><td><code>ejecuciones_marine/&lt;periodo&gt;/resumen_*.txt</code> / <code>.html</code></td><td>corredor</td><td>Resumen del estado de la corrida (el mismo que se manda por correo).</td></tr><tr><td><code>etl_transporte_{AñoMes}_&lt;fecha&gt;.log</code></td><td>5</td><td>Log de la carga a SQL Server.</td></tr></tbody></table>
 <hr />
-<h1 id="qué-hacer-cuando-algo-falla">11. Qué hacer cuando algo falla</h1>
-<table>
-<colgroup>
-<col style="width: 33%" />
-<col style="width: 33%" />
-<col style="width: 33%" />
-</colgroup>
-<thead>
-<tr class="header">
-<th>Síntoma</th>
-<th>Causa probable</th>
-<th>Qué revisar</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td>No encuentra un archivo BDX</td>
-<td>La cedente cambió el nombre del archivo</td>
-<td>Sección 3 del programa 1, ajustar la ruta correspondiente.</td>
-</tr>
-<tr class="even">
-<td>Se detiene por fila de totales</td>
-<td>Una hoja del BDX trae totales que no fueron cortados por “FIN”</td>
-<td>Agregar “FIN” en el BDX debajo del último siniestro real.</td>
-</tr>
-<tr class="odd">
-<td>Aparecen coberturas huérfanas</td>
-<td>El BDX trae una cobertura nueva o mal escrita</td>
-<td>Agregar la variante a <code>COVER_MAP</code> en <code>config_marine.py</code>.</td>
-</tr>
-<tr class="even">
-<td>Se detiene por el guardia legacy</td>
-<td>Algún cambio de código tocó una póliza legacy</td>
-<td>Revisar las modificaciones recientes en las secciones 7 y 8 del programa 2.</td>
-</tr>
-<tr class="odd">
-<td>Menos de 3,500 registros cargados</td>
-<td>Se apuntó al archivo equivocado del mes anterior</td>
-<td>Verificar <code>AñoMes_ant</code> y la ruta del procesado anterior.</td>
-</tr>
-<tr class="even">
-<td>Se detiene por STATUS faltante</td>
-<td>El BDX no trae estado y no se encontró en históricos</td>
-<td>Completar el estado en el BDX y volver a correr el programa 4.</td>
-</tr>
-<tr class="odd">
-<td>Diferencias grandes en la validación contable</td>
-<td>Pólizas con nombre distinto entre fuentes</td>
-<td>Revisar el bloque de normalización de pólizas (sección 4 del programa 3).</td>
-</tr>
-<tr class="even">
-<td>Error al insertar en SQL</td>
-<td>Columna con caracteres especiales o texto más largo que la columna</td>
-<td>Revisar el log de truncados del programa 5.</td>
-</tr>
-</tbody>
-</table>
-
+<h1 id="12-qué-hacer-cuando-algo-falla">12. Qué hacer cuando algo falla</h1>
+<table><thead><tr><th>Síntoma</th><th>Causa probable</th><th>Qué revisar</th></tr></thead><tbody><tr><td>No encuentra un archivo BDX</td><td>La cedente cambió el nombre del archivo</td><td>Sección 3 del programa 1, ajustar la ruta correspondiente.</td></tr><tr><td>Se detiene por fila de totales</td><td>Una hoja del BDX trae totales que no fueron cortados por “FIN”</td><td>Agregar “FIN” en el BDX debajo del último siniestro real.</td></tr><tr><td>Aparecen coberturas huérfanas</td><td>El BDX trae una cobertura nueva o mal escrita</td><td>Agregar la variante a <code>COVER_MAP</code> en <code>config_marine.py</code>.</td></tr><tr><td>Se detiene por el guardia legacy</td><td>Algún cambio de código tocó una póliza legacy</td><td>Revisar las modificaciones recientes en las secciones 7 y 8 del programa 2.</td></tr><tr><td>Menos de 3,500 registros cargados</td><td>Se apuntó al archivo equivocado del mes anterior</td><td>Verificar <code>AñoMes_ant</code> y la ruta del procesado anterior.</td></tr><tr><td>Se detiene por STATUS faltante</td><td>El BDX no trae estado y no se encontró en históricos</td><td>Completar el estado en el BDX y volver a correr el programa 4.</td></tr><tr><td>Diferencias grandes en la validación contable</td><td>Pólizas con nombre distinto entre fuentes</td><td>Revisar el bloque de normalización de pólizas (sección 4 del programa 3).</td></tr><tr><td>Faltan archivos de Contabilidad</td><td>Contabilidad aún no dejó el <code>vf</code> de AE, CL o VA en la nube</td><td>Revisar <code>04-ACC - 01-CH\07-AP\&lt;MM&gt;</code>; cuando estén, correr de nuevo (o <code>--sin-conta</code> si se copiaron a mano).</td></tr><tr><td>El correo no llega o dice que no encuentra la cuenta</td><td>Outlook clásico cerrado o cuenta distinta a la configurada</td><td>El resumen siempre queda en <code>ejecuciones_marine/&lt;periodo&gt;</code>; revisar la cuenta y los destinatarios.</td></tr><tr><td>El programa 3 falla pero el proceso sigue</td><td>La validación depende del pivote de diciembre (<code>Payments_{AñoMes_piv}</code>)</td><td>Verificar que exista esa carpeta en Contabilidad. El estado queda <code>OK CON AVISOS</code>.</td></tr><tr><td>Se detiene por la guardia de la referencia legacy</td><td>Una fila legacy cambió respecto a <code>REF_LEGACY_202509.xlsx</code></td><td>Revisar el cambio; si fue a propósito, regenerar la referencia (ver <code>config_marine.py</code>).</td></tr><tr><td>Error al insertar en SQL</td><td>Columna con caracteres especiales o texto más largo que la columna</td><td>Revisar el log de truncados del programa 5.</td></tr></tbody></table>
+<hr />
+<h1 id="13-cómo-se-mantiene-esta-documentación">13. Cómo se mantiene esta documentación</h1>
+<p>Este documento se genera a partir de un solo archivo fuente, <code>Documentacion_Proceso_Marine.md</code>, con el script <code>generar_documentacion.py</code>, que produce la versión web (<code>.html</code>, con índice y buscador) y la de Word (<code>.docx</code>). <strong>Nunca se edita el <code>.html</code> ni el <code>.docx</code> a mano.</strong></p>
+<p>Una vez al mes, una tarea programada revisa si el código del proceso cambió desde la última vez que se actualizó este documento (<code>revisar_documentacion.py</code>). Compara los notebooks, los scripts del proceso y <code>config_marine.py</code>, ignorando los cambios de periodo.</p>
+<ul><li><strong>Si no hay cambios:</strong> no hace nada.</li><li><strong>Si los hay:</strong> actualiza el <code>.md</code>, regenera el <code>.html</code> y el <code>.docx</code>, y deja constancia en el estado de la documentación para la próxima revisión.</li></ul>
   </main>
 </div>
 <script>

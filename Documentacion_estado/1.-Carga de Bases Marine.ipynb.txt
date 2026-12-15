@@ -1,0 +1,2340 @@
+#### [markdown]
+# 01.-Carga de Bases Marine - PROGRAM 01
+
+##  Overview
+In this program, the paths to the BDX files, which are the main input, are defined.
+The information is loaded and consolidated into a standardized format.
+The actuarial information is then loaded, and a classification of the updateable and legacy records is made.
+The information is cross-referenced, resulting in the df_update database.
+The df_update database contains all the records that will be updated with the BDX information for the update year/month.
+
+##  Execution Flow
+1. Library Import.
+2. Path Definition and Macrovariables.
+3. Data import(Original BDX).
+4. Functions Definition.
+5. Transformation of the original BDX.
+6. Creation of BDX database.
+7. Creation of monthly records database.
+8. Import and format over previous monthly processed database.
+9. First Validation of Gross Reserve and Deductible.
+10. Merge Update Database and BDX Database.
+11. Append of update DB and Monthly DB.
+12. Second Validation: Dates and deductible.
+13. Final appends and format.
+14. Final Export.
+
+##  Output
+- Excel file with the update database of the month. (bd_update.xlsx)
+- Pickle file with the update database of the month. (bd_update.pkl)
+#### [markdown]
+## 1. Library Import
+#### [code]
+# =============================================================================
+# Section 1: Library import
+# =============================================================================
+
+# === Optional: Clean all the enviroment prior running === #
+%reset -f
+# ======================================================== #
+import os
+import pandas as pd
+#import dtale
+import numpy as np
+import timeit
+import sqlite3
+import calendar
+#### [markdown]
+## 1.5 Importación de configuración centralizada
+#### [code]
+# =============================================================================
+# Importación centralizada de configuración
+# =============================================================================
+import sys
+sys.path.insert(0, r'C:/Users/IKAL14/Documents/Integral/Marine/Diccionarios')
+from config_marine import *
+
+#### [markdown]
+## 2. Path Definition and Macrovariables
+#### [code]
+# =============================================================================
+# Section 2: Path Definition and Macrovariables.
+# =============================================================================
+start_time = timeit.default_timer() # Timer
+#================= Edit variables month================================
+
+AñoMes = AAAAMM
+AñoMes_ant = AAAAMM  # This variable represents the previous period for wich we have information
+
+# ========== Generated variables ================= #
+#Year and month
+año = AñoMes // 100  # Year, 4 digits
+mes = AñoMes % 100   # Month, 2 digits
+# Generate the names of the months
+str1_month = calendar.month_name[mes].upper()  # Name of the month, all capital letters
+str2_month = calendar.month_name[mes].capitalize()  # First letter in capital
+# Replace the numbers from emglish to spanish
+nombre_meses = {
+    'JANUARY': 'ENERO', 'FEBRUARY': 'FEBRERO', 'MARCH': 'MARZO', 'APRIL': 'ABRIL',
+    'MAY': 'MAYO', 'JUNE': 'JUNIO', 'JULY': 'JULIO', 'AUGUST': 'AGOSTO',
+    'SEPTEMBER': 'SEPTIEMBRE', 'OCTOBER': 'OCTUBRE', 'NOVEMBER': 'NOVIEMBRE', 'DECEMBER': 'DICIEMBRE'
+}
+
+str1_month = nombre_meses.get(str1_month, str1_month)  # Spanish conversion, all capitals
+str2_month = str1_month.capitalize()  # First letter as capital
+# ================================================ #
+
+# Convert the variables in datetime
+date_end_period = pd.to_datetime(str(AñoMes), format='%Y%m') + pd.offsets.MonthEnd(1) # This is an Aux Variable and it should be used when we are proccesing more than 1
+date_start_period = pd.to_datetime(str(AñoMes_ant), format='%Y%m') + pd.offsets.MonthEnd(1) # This is an Aux Variable and it should be used when we are proccesing more than 1
+
+print("==============================================================================================")
+print(f'Fecha de inicio para considerar en la base mensual: {date_start_period}')
+print(f'Fecha de fin para considerar en la base mensual: {date_end_period}')
+print("==============================================================================================")
+# ================= Path definition =========================================
+
+# Define your project directory path as a variable
+directorio_proyecto = DIRECTORIO_PROYECTO  # Desde config_marine.py
+
+# Change the current working directory to the project directory
+os.chdir(directorio_proyecto)
+
+# Verify that the current directory is the project directory
+print(f"Directorio actual de trabajo: {os.getcwd()}")
+
+# Main folders inside project directory
+carpetas_principales = ["Bases", "Incidencias", "Insumos", "Procesados", "Validaciones"]
+
+# Folders that will require the creation of a new folder
+carpetas_con_añomes = ["Incidencias", "Insumos", "Procesados", "Validaciones"]
+
+# Creation of the main folders if dont't exist
+for carpeta in carpetas_principales:
+    ruta_carpeta = os.path.join(directorio_proyecto, carpeta)
+    if not os.path.exists(ruta_carpeta):
+        os.makedirs(ruta_carpeta)
+        print(f"Directorio principal creado: {ruta_carpeta}")
+    else:
+        print(f"El directorio principal ya existe: {ruta_carpeta}")
+
+# Add a subfolder in the carpetas_con_añomes folders
+for carpeta in carpetas_con_añomes:
+    ruta_completa = os.path.join(directorio_proyecto, carpeta, str(AñoMes))
+    if not os.path.exists(ruta_completa):
+        os.makedirs(ruta_completa)
+        print(f"Subdirectorio AñoMes creado: {ruta_completa}")
+    else:
+        print(f"El subdirectorio AñoMes ya existe: {ruta_completa}")
+
+# Processed files path
+ruta_procesados = rf"{directorio_proyecto}/Procesados/{AñoMes}"
+print(f"Ruta de archivos procesados: {ruta_procesados}")
+
+# Incidences files path
+ruta_incidencias = rf"{directorio_proyecto}/Incidencias/{AñoMes}"
+print(f"Ruta de Incidencias: {ruta_incidencias}")
+
+# Validation files path
+route_validations = rf"{directorio_proyecto}/Validaciones/{AñoMes}"
+print(f"Ruta de Validaciones: {route_validations}")
+
+# Catalog files path
+route_catalog = rf'{directorio_proyecto}/Catalogos'
+print(f'Ruta de catalogos: {route_catalog}')
+
+#Route of the actuarial database
+route_actuarial = rf'{directorio_proyecto}/Bases'
+# Actuarial database path
+print(f'Ruta de base actuarial: {route_actuarial}')
+
+# Cleaning of the columnas list
+del carpetas_con_añomes,carpetas_principales
+#### [markdown]
+## 3. Data import
+#### [code]
+# =============================================================================
+# Section 3: Data import
+# =============================================================================
+# Raw data path
+#path_bdx_1 = f"{directorio_proyecto}/Insumos/Legacy/AXA_ING_Carga_{año}.xlsx" # Ya no se usa
+#path_bdx_2 = f"{directorio_proyecto}/Insumos/Legacy/AXA_ING_Casco_y_M2_{año}.xlsx"  # Ya no se usa
+#path_bdx_3 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Inbursa_Casco_Pandi_{str1_month}_{año}.xls"  # Bordereaux_Inbursa_Casco_Pandi_OCTUBRE_2024 -- Bordereaux_Inbursa_Casco_Pandi_JULIO_2024
+#path_bdx_4 = f"{directorio_proyecto}/Insumos/Legacy/GNP_BDX_13637426_{str1_month}_{año}.xlsx" # Ya no se usa
+#path_bdx_5 = f"{directorio_proyecto}/Insumos/Legacy/GNP_BDX_38417374_{str1_month}_{año}.xlsx" # Ya no se usa
+path_bdx_6 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Inbursa_Casco_Pandi_Transporte_09-11_{str1_month}_{año}.xlsx" # Bordereaux_Inbursa_Casco_Pandi_Transporte_09-11_OCTUBRE_2024 -  Bordereaux_Inbursa_Casco_Pandi_Transporte_09-11_JULIO_2024
+path_bdx_7 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Inbursa_Casco_Pandi_Transporte_11-13_{str1_month}_{año}.xlsx" # Bordereaux_Inbursa_Casco_Pandi_Transporte_11-13_OCTUBRE_2024 -- Bordereaux_Inbursa_Casco_Pandi_Transporte_11-13_JULIO_2024
+path_bdx_8 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Inbursa_Casco_Pandi_Transportes_13-15_{str1_month}_{año}.xlsx" # Bordereaux_Inbursa_Casco_Pandi_Transportes_13-15_OCTUBRE_2024 --Bordereaux_Inbursa_Casco_Pandi_Transportes_13-15_JULIO_2024
+path_bdx_9 = f"{directorio_proyecto}/Insumos/Legacy/Bordereaux_Inbursa_Aguas Profundas_12-14_{str1_month}_{año}.xlsx"
+path_bdx_10 = f"{directorio_proyecto}/Insumos/{AñoMes}/Banorte_BDX PEMEX NCGL-070-1000773 - {str1_month} {año}  Casco_Pandi_Transporte y Plataformas.xlsx" # Banorte_BDX PEMEX NCGL-070-1000773 - OCTUBRE 2024  Casco PandiTransporte y Plataformas --Banorte_BDX PEMEX NCGL-070-1000773 - JULIO 2024  Casco PandiTransporte y Plataformas
+path_bdx_11 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Seguros Atlas E01-2-60-3_{str2_month} {año}.xlsx" # Bordereaux_Seguros Atlas E01-2-60-3_Octubre  2024 -- Bordereaux_Seguros Atlas E01-2-60-3_Julio 2024
+path_bdx_12 = f"{directorio_proyecto}/Insumos/{AñoMes}/Banorte_BDX Pemex NCGL-070-1002258 REAS {str1_month} {año}.xlsx" # Banorte_BDX Pemex NCGL-070-1002258 REAS {str1_month} {año}.xlsx
+path_bdx_13 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Seguros Atlas E01-2-60-10_ {str2_month} {año}.xlsx" #Bordereaux_Seguros Atlas E01-2-60-10_ Octubre  2024 -- Bordereaux_Seguros Atlas E01-2-60-10_ Julio 2024
+path_bdx_14 = f"{directorio_proyecto}/Insumos/{AñoMes}/Bordereaux_Mapfre_Casco_Pandi_Transportes_21-23_{str1_month}_{año}.xlsx" # Bordereaux_Mapfre_Casco_Pandi_Transportes_21-23_oct_2024 -- Bordereaux_Mapfre_Casco_Pandi_Transportes_21-23_Jul_2024
+#### [markdown]
+## 4. Functions definition
+#### [code]
+# =============================================================================
+# Section 4: Functions definition
+# =============================================================================
+
+# Function to read the files and cut after the word "FIN"
+def import_format(df):
+    # Verify if "#" is in some of the rows of the first column
+    header_row = df[df.iloc[:, 0] == '#'].index[0]
+
+    # Captura de agrupador KOT/CEDANT: el titulo puede estar en cualquier
+    # fila arriba del header, y esa fila puede compartir espacio con OTRA
+    # info irrelevante (ej. 'POLICY N (LOCAL)' en columnas A-B). Un ffill
+    # ciego de TODAS las filas deja que ese texto irrelevante se propague y
+    # tape el KOT/CEDANT real (bug detectado con la hoja 'D Y V' de Atlas).
+    # Por eso solo se consideran las filas que MENCIONAN literalmente 'KOT'
+    # o 'CEDANT' en alguna celda; el resto se ignora por completo. De esas
+    # filas relevantes se hace ffill horizontal (para cubrir el rango de
+    # columnas de la celda combinada) y se combinan si el titulo viniera
+    # partido en mas de una fila.
+    group_row = None
+    if header_row > 0:
+        filas_arriba = df.iloc[:header_row]
+        for _i in range(len(filas_arriba)):
+            _fila = filas_arriba.iloc[_i]
+            _tiene_titulo = _fila.apply(
+                lambda v: isinstance(v, str) and ('KOT' in v.upper() or 'CEDANT' in v.upper())
+            ).any()
+            if not _tiene_titulo:
+                continue
+            _fila_ffill = _fila.ffill()
+            group_row = _fila_ffill if group_row is None else group_row.combine_first(_fila_ffill)
+
+    df.columns = df.iloc[header_row]
+    df = df.drop(index=range(header_row + 1))
+    df = df.reset_index(drop=True)
+
+    # Delete rows after 'FIN' -- acceso por POSICION (columna 0), no por
+    # nombre, para evitar romperse si '#' esta duplicado (KOT | CEDANT).
+    if df.shape[1] > 0:
+        col0_limpia = df.iloc[:, 0].astype(str).str.strip()
+        df.isetitem(0, col0_limpia)
+        fin_mask = col0_limpia == 'FIN'
+        if fin_mask.any():
+            end_index = df[fin_mask].index[0]
+            df = df.iloc[:end_index]
+        else:
+            print("No se encontro 'FIN' en esta hoja")
+
+    # Deteccion de fila de TOTALES antes de la fusion multi-fila: una fila
+    # de totales de Excel con la columna ancla ('#') vacia tiene la MISMA
+    # firma que una fila de continuacion de reclamo con celdas combinadas
+    # (ver 'grupo_id' mas abajo), asi que sin este chequeo se fusiona
+    # (suma) su GROSS RESERVE/DEDUCTIBLE dentro del reclamo anterior,
+    # inflandolo por el monto total de la hoja. Bug real detectado en el
+    # reclamo 101957/2026 (poliza NCGL-070-1002258): su GROSS RESERVE
+    # quedo en $3,674,930.62 en vez de $30,000 por absorber una fila de
+    # totales de $3,644,930.62 que no fue cortada por 'FIN'.
+    # Dos señales, cualquiera detiene la ejecucion (falla fuerte a
+    # proposito: dejarlo pasar corrompe silenciosamente el OSLR):
+    #   1) La columna ancla '#' (posicion 0 -- la misma que se usa para
+    #      buscar 'FIN') contiene la palabra 'TOTAL' (ej. 'TOTAL',
+    #      'TOTALES', 'GRAND TOTAL'). Se busca SOLO en esa columna y no en
+    #      toda la fila, porque columnas como STATUS/DESCRIPTION traen
+    #      legitimamente el texto 'TOTAL LOSS' (perdida total) en reclamos
+    #      normales de Marine -- buscarlo en toda la fila generaria falsos
+    #      positivos con esos reclamos.
+    #   2) El valor de GROSS RESERVE o DEDUCTIBLE de la fila coincide (con
+    #      tolerancia) con la suma de todas las demas filas de esa columna
+    #      EN LA MISMA HOJA, y ademas es un outlier claro (mas del doble
+    #      del mayor valor individual restante). Se exigen ambas cosas --
+    #      no solo la coincidencia de suma -- porque con pocas filas o
+    #      DEDUCTIBLES repetidos (valores estandar como 5,000/10,000) dos
+    #      reclamos normales pueden coincidir en suma por casualidad (ej.
+    #      2 filas con el mismo valor: la 'suma de las demas' siempre da
+    #      igual a la propia fila). Se requieren al menos 4 valores no
+    #      nulos en la columna y al menos 3 filas 'restantes' para que la
+    #      comparacion sea estadisticamente confiable.
+    if len(df) > 1:
+        _col_ancla = df.iloc[:, 0]
+        _mask_total_texto = _col_ancla.apply(
+            lambda v: isinstance(v, str) and 'TOTAL' in v.upper()
+        )
+        _filas_total_sospechosas = set(df.index[_mask_total_texto])
+        for _col_chequeo in ('GROSS RESERVE', 'DEDUCTIBLE'):
+            if _col_chequeo not in df.columns:
+                continue
+            _valores = pd.to_numeric(df[_col_chequeo], errors='coerce')
+            _no_nulos = _valores[(_valores.notna()) & (_valores != 0)]
+            if len(_no_nulos) < 4:
+                continue
+            for _idx, _val in _no_nulos.items():
+                _otras = _no_nulos.drop(index=_idx)
+                if len(_otras) < 3:
+                    continue
+                _suma_otras = _otras.sum()
+                _coincide_suma = _suma_otras > 0 and abs(_val - _suma_otras) <= max(0.01, _suma_otras * 0.001)
+                _es_outlier = _val > 2 * _otras.max()
+                if _coincide_suma and _es_outlier:
+                    _filas_total_sospechosas.add(_idx)
+        if _filas_total_sospechosas:
+            raise ValueError(
+                f"GUARDIA FILA DE TOTALES (nb1/import_format): se detecto una "
+                f"posible fila de totales de Excel dentro del rango de datos "
+                f"(indice(s) {sorted(_filas_total_sospechosas)}). Esto pasa "
+                f"cuando el marcador 'FIN' no quedo justo antes de la fila de "
+                f"totales, o cuando la fila no trae texto 'TOTAL' pero su "
+                f"GROSS RESERVE/DEDUCTIBLE coincide con la suma de las demas "
+                f"filas de esa columna. Si se deja pasar, se fusiona como "
+                f"'continuacion' del reclamo anterior e infla su reserva/"
+                f"deducible por el monto total de la hoja (bug real: reclamo "
+                f"101957/2026, poliza NCGL-070-1002258). Corrige el archivo "
+                f"de origen (borra la fila de totales o pon 'FIN' antes de "
+                f"ella) y vuelve a correr."
+            )
+
+    # Colapsar reclamos multi-fila (celdas combinadas): las columnas de
+    # movimiento (LOSS, SALVAGE, ESPECIALIST EXPENSES, NET RESERVE, NET
+    # FINAL LOSS, LOSS VOLUME) se suman por reclamo; el resto (identidad)
+    # se rellena con el primer valor del grupo. Todo por POSICION.
+    if len(df) > 0:
+        def _limpiar_ancla(v):
+            if pd.isna(v):
+                return ''
+            s = str(v).strip()
+            return '' if s.lower() in ('nan', 'none') else s
+        serie_ancla = df.iloc[:, 0].apply(_limpiar_ancla)
+
+        # Un ancla vacia ('') es continuacion (celda combinada clasica).
+        # Un ancla tipo 'N.M' (ej. '458.1') TAMBIEN es continuacion del
+        # reclamo 'N' anterior: es la forma en que el cedente agrega una
+        # linea extra a un reclamo ya numerado sin renumerar el resto del
+        # BDX (ver Programa 01, Seccion 4C). Ambos casos se tratan igual:
+        # no abren grupo nuevo, se pegan al reclamo anterior.
+        es_continuacion_decimal = serie_ancla.str.match(r'^\d+\.\d+$', na=False)
+        es_nuevo_reclamo = (serie_ancla != '') & (~es_continuacion_decimal)
+        if len(es_nuevo_reclamo) and not es_nuevo_reclamo.iloc[0]:
+            es_nuevo_reclamo.iloc[0] = True
+
+        # Un ancla vacia SOLO es continuacion si la fila NO trae numero de reclamo propio.
+        # Las filas de continuacion reales (celda combinada o 'N.M') vienen con la columna de
+        # referencia vacia o repetida; una fila con '#' vacio pero con un numero de reclamo
+        # distinto al del grupo vigente es un reclamo nuevo sin numerar. Sin este chequeo se
+        # fusionaba con el anterior y se SUMABAN su reserva y deducible (caso AAAAMM hoja
+        # 'D Y V' de Atlas: 8 reclamos de 2024 absorbidos por 5424/2023, que quedaba con
+        # DEDUCTIBLE 90,000 en vez de 10,000). La referencia se toma por POSICION (columna 1).
+        if df.shape[1] > 1:
+            ref_ancla = df.iloc[:, 1].apply(_limpiar_ancla)
+            ref_grupo = ref_ancla.where(es_nuevo_reclamo).ffill().fillna('')
+            es_nuevo_sin_ancla = (serie_ancla == '') & (ref_ancla != '') & (ref_ancla != ref_grupo)
+            if es_nuevo_sin_ancla.any():
+                print(f"Se separaron {int(es_nuevo_sin_ancla.sum())} reclamo(s) con '#' vacio pero numero de "
+                      f"reclamo propio (no se fusionan con el anterior): {list(ref_ancla[es_nuevo_sin_ancla][:5])}")
+            es_nuevo_reclamo = es_nuevo_reclamo | es_nuevo_sin_ancla
+        grupo_id = es_nuevo_reclamo.cumsum()
+
+        # Columnas que se SUMAN por reclamo (en vez de tomar solo la primera
+        # fila). Se incluyen GROSS RESERVE y DEDUCTIBLE ademas de
+        # LOSS/SALVAGE/NET RESERVE/ESPECIALIST: en el patron de continuacion
+        # decimal ('N.M') ambas filas traen su propio monto y deben sumarse
+        # para reflejar el reclamo completo. En el patron de celda combinada
+        # clasica (ancla vacia) esto no cambia nada, porque la fila de
+        # continuacion ya viene en NaN.
+        pos_movimiento = set(
+            i for i, c in enumerate(df.columns)
+            if isinstance(c, str) and re.search(
+                r'net\s*reserve|loss|salvage|especialist|gross\s*reserve|deductible',
+                c, re.IGNORECASE
+            )
+        )
+
+        n_multifila = int((grupo_id.value_counts() > 1).sum())
+        if n_multifila > 0:
+            print(f"Se colapsaron {n_multifila} reclamo(s) multi-fila: se sumaron columnas de movimiento.")
+            columnas_resultado = []
+            for i in range(df.shape[1]):
+                serie = df.iloc[:, i]
+                if i in pos_movimiento:
+                    serie = pd.to_numeric(serie, errors='coerce').groupby(grupo_id).sum(min_count=1)
+                else:
+                    serie = serie.groupby(grupo_id).first()
+                columnas_resultado.append(serie)
+            df = pd.concat(columnas_resultado, axis=1).reset_index(drop=True)
+
+    # Normalizacion de 'Net Reserve (USD)': se detecta por POSICION (no por
+    # nombre exacto) y, si hay mas de una (KOT y CEDANT en paralelo), se usa
+    # EXCLUSIVAMENTE la de KOT segun group_row. Nunca se combinan.
+    net_reserve_positions = [
+        idx for idx, col in enumerate(df.columns)
+        if isinstance(col, str)
+        and re.search(r'net\s*reserve', col, re.IGNORECASE)
+        and 'mxp' not in col.lower()
+    ]
+    if net_reserve_positions:
+        if len(net_reserve_positions) == 1:
+            combinado = df.iloc[:, net_reserve_positions[0]]
+        else:
+            nombres_originales = [df.columns[p] for p in net_reserve_positions]
+            kot_positions = []
+            if group_row is not None:
+                kot_positions = [
+                    p for p in net_reserve_positions
+                    if isinstance(group_row.iloc[p], str)
+                    and 'KOT' in group_row.iloc[p].upper()
+                    and 'CEDANT' not in group_row.iloc[p].upper()
+                ]
+            if not kot_positions:
+                # NUEVO: si el titulo (KOT/CEDANT arriba del header) no
+                # permite identificar la columna, se intenta un segundo
+                # criterio: la columna 'DATE / PAID KOT' marca el INICIO
+                # del bloque KOT en varios BDX de Atlas (ej. hoja 'D Y V');
+                # el 'Net Reserve (USD)' que aparece DESPUES de esa columna
+                # (por posicion) es el de KOT.
+                pos_marcador = next(
+                    (i for i, c in enumerate(df.columns)
+                     if isinstance(c, str) and re.search(r'date.*paid.*kot', c, re.IGNORECASE)),
+                    None
+                )
+                if pos_marcador is not None:
+                    candidatas = [p for p in net_reserve_positions if p > pos_marcador]
+                    if len(candidatas) == 1:
+                        kot_positions = [candidatas[0]]
+                        print(
+                            f"No se identifico KOT por titulo; se uso el marcador "
+                            f"'DATE / PAID KOT' (columna {pos_marcador}) para elegir "
+                            f"la posicion {candidatas[0]}."
+                        )
+            if not kot_positions:
+                # Ningun criterio funciono. Se mantiene la regla de nunca
+                # combinar KOT+CEDANT (dato financiero incorrecto), pero en
+                # vez de tronar toda la ejecucion, se deja 'Net Reserve (USD)'
+                # en NaN para ESTA hoja puntual y se imprime una advertencia
+                # bien visible para revisar manualmente despues. Asi el resto
+                # de las hojas/archivos del mes se siguen procesando.
+                print(
+                    f"ADVERTENCIA: no se pudo identificar la columna KOT entre "
+                    f"{nombres_originales}. Esta hoja queda con 'Net Reserve (USD)' "
+                    f"en NaN (no se combina KOT+CEDANT). Revisar manualmente."
+                )
+                combinado = pd.Series([np.nan] * len(df), index=df.index)
+            else:
+                elegido = kot_positions[0]
+                combinado = df.iloc[:, elegido]
+                print(f"Multiples Net Reserve: {nombres_originales}. Se usa KOT (posicion {elegido}).")
+        keep_mask = [i for i in range(len(df.columns)) if i not in net_reserve_positions]
+        df = df.iloc[:, keep_mask].copy()
+        df['Net Reserve (USD)'] = combinado.values
+    else:
+        df['Net Reserve (USD)'] = np.nan
+    return df
+
+def concat_bdx_with_source(items):
+    # Conserva trazabilidad de archivo y hoja antes de consolidar cada BDX.
+    frames = []
+    for df, source_file, source_sheet in items:
+        temp = df.copy()
+        temp['BDX_SOURCE_FILE'] = os.path.basename(source_file)
+        temp['BDX_SOURCE_SHEET'] = source_sheet
+        frames.append(temp)
+    return pd.concat(frames, ignore_index=True)
+
+# Silence the copy warnings
+pd.options.mode.chained_assignment = None
+
+# =============================================================================
+# 4B. Funciones de Calidad de Datos: COVER/COVERAGE -> LoB-Inward
+# =============================================================================
+import re
+
+# Catalogo maestro de LoB-Inward canonicos
+MASTER_LOB = {
+    'CASCO Y MAQ.', 'P&I', 'CARGO','DEEP WATERS',
+    'JACK-UPS(DAÑO FISICO)','EQUIPO FERROVIARIO(DAÑO FÍSICO)'
+}
+
+def clean_cover_text(text):
+    # Limpia el texto de COVER/COVERAGE en 4 pasos:
+    #   1. Mayúsculas.
+    #   2. Elimina contenido entre parentesis y los propios parentesis.
+    #      Ej: 'JACK-UPS(DAÑO FISICO)' -> 'JACK-UPS'
+    #          'RC FLETADORES(PEMEX)'  -> 'RC FLETADORES'
+    #   3. Elimina corchetes sueltos/truncados.
+    #      Ej: 'EQUIPO FERROVIARIO([TRUNCADO]' -> 'EQUIPO FERROVIARIO'
+    #   4. Colapsa espacios y aplica strip.
+    if not isinstance(text, str) or text.strip() == '':
+        return text
+    s = text.upper().strip()
+    s = re.sub(r'\([^)]*\)?', '', s)
+    s = re.sub(r'\[[^\]]*\]?', '', s)
+    s = re.sub(r'\s+', ' ', s).strip()
+    return s
+
+# Crosswalk: texto LIMPIO (resultado de clean_cover_text) -> LoB-Inward canonico.
+# Una sola clave cubre TODAS las variantes de parentesis del mismo tipo.
+# COVER_CROSSWALK -> migrado a config_marine.py (COVER_MAP)
+COVER_CROSSWALK = COVER_MAP  # Alias temporal
+
+def map_cover_to_lob(cover_raw):
+    # Mapea el texto original de COVER/COVERAGE al LoB-Inward canonico.
+    # Flujo: clean_cover_text() -> COVER_CROSSWALK -> desambiguacion PMI/PEMEX.
+    # Devuelve pd.NA si no hay match (quedara como huerfano en el reporte).
+    if pd.isna(cover_raw):
+        return pd.NA
+    clean = clean_cover_text(str(cover_raw))
+    lob   = COVER_CROSSWALK.get(clean, pd.NA)
+    if str(lob) == 'RC FLETADORES(PEMEX)' and 'PMI' in str(cover_raw).upper():
+        lob = 'RC FLETADORES(PMI)'
+    return lob
+
+def get_orphan_covers(df, cover_col='COVER', lob_col='LoB-Inward', export_path=None):
+    # Validador de huerfanos: devuelve un DataFrame con coberturas sin match.
+    # Columnas: COVER_RAW, COVER, N_REGISTROS, POLITICAS.
+    # Si export_path se provee, exporta el reporte a Excel.
+    df = df.copy()
+    df['COVER_RAW'] = df[cover_col]
+    df['COVER'] = df['COVER_RAW'].apply(
+        lambda x: clean_cover_text(str(x)) if not pd.isna(x) else x
+    )
+    mask_orphan = df[lob_col].isna()
+    if not mask_orphan.any():
+        print('OK Sin huerfanos: todos los registros de COVER hicieron match.')
+        return pd.DataFrame()
+    orphans = (
+        df[mask_orphan]
+        .groupby(['COVER', 'COVER_RAW'], dropna=False)
+        .agg(
+            N_REGISTROS=('CLAIM NUMBER', 'count'),
+            POLITICAS=('INWARD POLICY N°',
+                       lambda x: ', '.join(sorted(str(v) for v in x.dropna().unique())))
+        )
+        .reset_index()
+        .sort_values('N_REGISTROS', ascending=False)
+        .reset_index(drop=True)
+    )
+    print(f'ALERTA {len(orphans)} coberturas sin match - {mask_orphan.sum()} registros afectados.')
+    print(orphans[['COVER_RAW', 'COVER', 'N_REGISTROS']].to_string(index=False))
+    if export_path:
+        orphans.to_excel(export_path, index=False)
+        print(f'   Reporte exportado -> {export_path}')
+    return orphans
+
+#### [markdown]
+## 4C. Diagnostico: reclamos multi-fila (celdas combinadas)
+
+#### [code]
+# =============================================================================
+# Section 4C: Diagnostico de reclamos multi-fila (celdas combinadas KOT/CEDANT)
+# =============================================================================
+# Objetivo: en algunos BDX, un mismo reclamo ocupa VARIAS filas de Excel
+# porque las columnas de identidad ('#', REF. INB, GROSS RESERVE, DEDUCTIBLE,
+# etc.) estan fusionadas verticalmente: solo la primera fila trae el dato,
+# las siguientes quedan en blanco. Las columnas de movimiento (LOSS,
+# SALVAGES, NET RESERVE, ESPECIALIST EXPENSES) SI traen valores distintos
+# por fila y deben sumarse para obtener el neto real del reclamo.
+# Este diagnostico NO modifica nada: solo reporta cuantos casos hay y donde.
+
+import re as _re
+import numpy as np
+
+def _detectar_header_diag(df_raw):
+    matches = df_raw.index[df_raw.iloc[:, 0] == '#']
+    return matches[0] if len(matches) else None
+
+def _limpiar_texto(v):
+    # Robusto ante floats/NaN/None: nunca truena con .strip() sobre no-strings
+    if pd.isna(v):
+        return ''
+    s = str(v).strip()
+    return '' if s.lower() == 'nan' else s
+
+def diagnosticar_multifila(path_bdx, nombre_archivo=None):
+    resultados = []
+    try:
+        hojas = pd.read_excel(path_bdx, sheet_name=None, header=None)
+    except Exception as e:
+        print(f"No se pudo abrir {path_bdx}: {e}")
+        return resultados
+
+    for nombre_hoja, df_raw in hojas.items():
+        header_row = _detectar_header_diag(df_raw)
+        if header_row is None:
+            continue
+
+        df = df_raw.copy()
+        df.columns = df.iloc[header_row]
+        df = df.drop(index=range(header_row + 1)).reset_index(drop=True)
+        if df.shape[1] == 0:
+            continue
+
+        # ---- Columna '#' por POSICION (col 0), no por nombre ----
+        # Evita el AttributeError: algunas hojas tienen '#' duplicado
+        # (estructura KOT | CEDANT en paralelo, cada una con su propia
+        # numeracion), y df['#'] por nombre devuelve un DataFrame ambiguo
+        # en vez de una Serie.
+        serie_numero = df.iloc[:, 0].apply(_limpiar_texto)
+
+        # Cortar en 'FIN', igual que import_format
+        fin_mask = serie_numero == 'FIN'
+        if fin_mask.any():
+            corte = serie_numero[fin_mask].index[0]
+            df = df.iloc[:corte]
+            serie_numero = serie_numero.iloc[:corte]
+
+        # Columnas de movimiento financiero (itemizadas por fila), por POSICION
+        pos_movimiento = [
+            i for i, c in enumerate(df.columns)
+            if isinstance(c, str) and _re.search(r'net\s*reserve|loss|salvage|especialist', c, _re.IGNORECASE)
+        ]
+        if not pos_movimiento:
+            continue
+
+        # Columna REF. INB (identificador legible), por POSICION si existe
+        pos_ref_inb = next(
+            (i for i, c in enumerate(df.columns)
+             if isinstance(c, str) and 'REF' in c.upper() and 'INB' in c.upper()),
+            None
+        )
+
+        # Agrupar filas: '#' no vacio inicia un reclamo; '#' vacio se pega al anterior
+        grupo_actual = None
+        grupos = {}
+        for idx, val_limpio in serie_numero.items():
+            if val_limpio != '':
+                grupo_actual = idx
+                grupos[grupo_actual] = [idx]
+            elif grupo_actual is not None:
+                grupos[grupo_actual].append(idx)
+
+        for num_reclamo, filas in grupos.items():
+            if len(filas) <= 1:
+                continue
+            sub = df.iloc[filas, pos_movimiento].apply(pd.to_numeric, errors='coerce')
+            sub.columns = range(len(pos_movimiento))  # posicional, evita duplicados de nombre
+
+            fila_resultado = {
+                'ARCHIVO': nombre_archivo or os.path.basename(str(path_bdx)),
+                'HOJA': nombre_hoja,
+                '#': serie_numero.loc[num_reclamo],
+                'REF_INB': (df.iloc[num_reclamo, pos_ref_inb] if pos_ref_inb is not None else ''),
+                'N_FILAS': len(filas),
+            }
+            for j, pos in enumerate(pos_movimiento):
+                nombre_col = df.columns[pos]
+                fila_resultado[f'SUMA_{nombre_col}_{pos}'] = sub.iloc[:, j].sum(skipna=True)
+            resultados.append(fila_resultado)
+    return resultados
+
+# Ejecutar sobre todos los BDX del mes (path_bdx_6 .. path_bdx_14)
+_todos_los_resultados = []
+for _i in range(6, 15):
+    _nombre = f'path_bdx_{_i}'
+    _path = globals().get(_nombre)
+    if _path is None:
+        continue
+    print(f"Escaneando {_nombre}: {_path}")
+    _todos_los_resultados.extend(diagnosticar_multifila(_path, nombre_archivo=_nombre))
+
+df_diagnostico_multifila = pd.DataFrame(_todos_los_resultados)
+print(f"\nTotal de reclamos multi-fila detectados: {len(df_diagnostico_multifila)}")
+if not df_diagnostico_multifila.empty:
+    print(df_diagnostico_multifila.to_string(index=False))
+    _ruta_diag = fr'{ruta_procesados}/diagnostico_reclamos_multifila_{AñoMes}.xlsx'
+    df_diagnostico_multifila.to_excel(_ruta_diag, index=False)
+    print(f"\nReporte exportado a: {_ruta_diag}")
+else:
+    print("No se detectaron reclamos multi-fila en ningun BDX de este mes.")
+
+#### [markdown]
+## 5. Policies
+#### [code]
+# INBURSA POLICIES FROM 2009-2011
+hojas_dict_6 = pd.read_excel(path_bdx_6, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+columns_selected = ['#', 'INWARD POLICY N°','REF. INB','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','INBURSA OBSERVATIONS','KOT OBSERVATIONS']
+
+# Desagregate the dataframes
+df_30002933casco_bdx = import_format(hojas_dict_6['Casco 09-11'])
+df_30002933casco_bdx['INWARD POLICY N°'] = '25200 30002933'
+df_30002933casco_bdx = df_30002933casco_bdx[columns_selected]
+#
+df_30002933pandi_bdx = import_format(hojas_dict_6['Pandi 09-11'])
+df_30002933pandi_bdx['INWARD POLICY N°'] = '25200 30002933'
+df_30002933pandi_bdx = df_30002933pandi_bdx[columns_selected]
+
+df_30002933trans_bdx = import_format(hojas_dict_6['Transporte 09-11'])
+df_30002933trans_bdx['INWARD POLICY N°'] = '25200 30002933'
+df_30002933trans_bdx = df_30002933trans_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_6 = concat_bdx_with_source([
+    (df_30002933casco_bdx, path_bdx_6, 'Casco 09-11'),
+    (df_30002933pandi_bdx, path_bdx_6, 'Pandi 09-11'),
+    (df_30002933trans_bdx, path_bdx_6, 'Transporte 09-11'),
+])
+df_bdx_6.rename(columns= {'REF. INB':'CLAIM NUMBER', 'D.O.L.':'DATE OF LOSS','D.O.R.' : 'DATE OF REPORT','INBURSA OBSERVATIONS':'CEDANT OBSERVATIONS' }, inplace= True )
+# Cleaning
+del hojas_dict_6,df_30002933casco_bdx, df_30002933pandi_bdx, df_30002933trans_bdx
+# Optional: export for debugging
+#df_bdx_6.to_excel(fr'{ruta_procesados}/df_bdx_6.xlsx',index=False)
+
+# INBURSA POLICIES FROM 2011-2013
+hojas_dict_7 = pd.read_excel(path_bdx_7, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+#Desagregate the dataframes
+df_30006350casco_bdx = import_format(hojas_dict_7['Casco 11-13'])
+df_30006350casco_bdx['INWARD POLICY N°'] = '25200 30006350'
+df_30006350casco_bdx = df_30006350casco_bdx[columns_selected]
+#
+df_30006350pandi_bdx = import_format(hojas_dict_7['Pandi 11-13'])
+df_30006350pandi_bdx['INWARD POLICY N°'] = '25200 30006350'
+df_30006350pandi_bdx = df_30006350pandi_bdx[columns_selected]
+#
+df_30006350trans_bdx = import_format(hojas_dict_7['Transporte 11-13'])
+df_30006350trans_bdx['INWARD POLICY N°'] = '25200 30006350'
+df_30006350trans_bdx = df_30006350trans_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_7 = concat_bdx_with_source([
+    (df_30006350casco_bdx, path_bdx_7, 'Casco 11-13'),
+    (df_30006350pandi_bdx, path_bdx_7, 'Pandi 11-13'),
+    (df_30006350trans_bdx, path_bdx_7, 'Transporte 11-13'),
+])
+df_bdx_7.rename(columns= {'REF. INB':'CLAIM NUMBER','D.O.L.' : 'DATE OF LOSS' ,'D.O.R.': 'DATE OF REPORT','INBURSA OBSERVATIONS':'CEDANT OBSERVATIONS'}, inplace= True )
+# Cleaning
+del hojas_dict_7,df_30006350casco_bdx, df_30006350pandi_bdx, df_30006350trans_bdx
+# Optional: export for debugging
+#df_bdx_7.to_excel(fr'{ruta_procesados}/df_bdx_7.xlsx',index=False)
+
+# INBURSA POLICIES FROM 2013-2015
+hojas_dict_8 = pd.read_excel(path_bdx_8, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+#Desagregate the dataframes
+df_30011610casco_bdx = import_format(hojas_dict_8['Casco 13-15'])
+df_30011610casco_bdx['INWARD POLICY N°'] = '25300 30011610'
+df_30011610casco_bdx = df_30011610casco_bdx[columns_selected]
+#
+df_30011610pandi_bdx = import_format(hojas_dict_8['Pandi 13-15'])
+df_30011610pandi_bdx['INWARD POLICY N°'] = '25300 30011610'
+df_30011610pandi_bdx = df_30011610pandi_bdx[columns_selected]
+#
+df_30011610trans_bdx = import_format(hojas_dict_8['Transportes 13-15'])
+df_30011610trans_bdx['INWARD POLICY N°'] = '25300 30011610'
+df_30011610trans_bdx = df_30011610trans_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_8 = concat_bdx_with_source([
+    (df_30011610casco_bdx, path_bdx_8, 'Casco 13-15'),
+    (df_30011610pandi_bdx, path_bdx_8, 'Pandi 13-15'),
+    (df_30011610trans_bdx, path_bdx_8, 'Transportes 13-15'),
+])
+df_bdx_8.rename(columns= {'REF. INB':'CLAIM NUMBER','D.O.L.' : 'DATE OF LOSS' ,'D.O.R.': 'DATE OF REPORT','INBURSA OBSERVATIONS':'CEDANT OBSERVATIONS'}, inplace= True )
+# Cleaning
+del hojas_dict_8,df_30011610casco_bdx, df_30011610pandi_bdx, df_30011610trans_bdx
+# Optional: export for debugging
+#df_bdx_8.to_excel(fr'{ruta_procesados}/df_bdx_8.xlsx',index=False)
+#### [code]
+# LEGACY POLICIES DEEPWATERS
+hojas_dict_9 = pd.read_excel(path_bdx_9, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+columns_selecteddw = ['#', 'INWARD POLICY N°','REF. INB','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVER','LOCATION','DESCRIPTION','STATUS','INBURSA OBSERVATIONS','KOT OBSERVATIONS']
+
+#Desagregate the dataframes
+df_30008857dw_bdx = import_format(hojas_dict_9['AGUAS PROFUNDAS 12-14'])
+df_30008857dw_bdx['INWARD POLICY N°'] = '25200 30008857'
+# Normalizar: algunos BDX usan COVERAGE en lugar de COVER
+if 'COVERAGE' in df_30008857dw_bdx.columns and 'COVER' not in df_30008857dw_bdx.columns:
+    df_30008857dw_bdx.rename(columns={'COVERAGE': 'COVER'}, inplace=True)
+df_30008857dw_bdx = df_30008857dw_bdx[columns_selecteddw]
+# Append the data from the processed df to the consolidated df
+df_bdx_9 = concat_bdx_with_source([
+    (df_30008857dw_bdx, path_bdx_9, 'AGUAS PROFUNDAS 12-14'),
+])
+df_bdx_9.rename(columns= {'REF. INB':'CLAIM NUMBER','D.O.L.' : 'DATE OF LOSS' ,'D.O.R.': 'DATE OF REPORT','INBURSA OBSERVATIONS':'CEDANT OBSERVATIONS'}, inplace= True )
+# Cleaning
+del hojas_dict_9,df_30008857dw_bdx
+# Optional: export for debugging
+#df_bdx_9.to_excel(fr'{ruta_procesados}/df_bdx_9.xlsx',index=False)
+#### [code]
+# BANORTE POLICIES FROM 2017-2019
+hojas_dict_10 = pd.read_excel(path_bdx_10, sheet_name=None, header = None)
+columns_selected = columns_selected = ['#','INWARD POLICY N°' ,'REF. BANORTE','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','BANORTE OBSERVATIONS','KOT OBSERVATIONS']
+# Desagregate the dataframes
+df_NCGLcasco_bdx = import_format(hojas_dict_10['Casco 2017'])
+df_NCGLcasco_bdx['INWARD POLICY N°'] = 'NCGL-070-1000773'
+df_NCGLcasco_bdx = df_NCGLcasco_bdx[columns_selected]
+#
+df_NCGLpandi_bdx = import_format(hojas_dict_10['Pandi 2017'])
+df_NCGLpandi_bdx['INWARD POLICY N°'] = 'NCGL-070-1000773'
+df_NCGLpandi_bdx = df_NCGLpandi_bdx[columns_selected]
+#
+df_NCGLtrans_bdx = import_format(hojas_dict_10['Transportes'])
+df_NCGLtrans_bdx['INWARD POLICY N°'] = 'NCGL-070-1000773'
+df_NCGLtrans_bdx = df_NCGLtrans_bdx[columns_selected]
+#
+df_NCGLplat_bdx = import_format(hojas_dict_10['Plataformas Móviles'])
+df_NCGLplat_bdx['INWARD POLICY N°'] = 'NCGL-070-1000773'
+df_NCGLplat_bdx = df_NCGLplat_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_10 = concat_bdx_with_source([
+    (df_NCGLcasco_bdx, path_bdx_10, 'Casco 2017'),
+    (df_NCGLpandi_bdx, path_bdx_10, 'Pandi 2017'),
+    (df_NCGLtrans_bdx, path_bdx_10, 'Transportes'),
+    (df_NCGLplat_bdx, path_bdx_10, 'Plataformas Móviles'),
+])
+df_bdx_10.rename(columns= {'REF. BANORTE':'CLAIM NUMBER', 'D.O.L.':'DATE OF LOSS','D.O.R.':'DATE OF REPORT','BANORTE OBSERVATIONS':'CEDANT OBSERVATIONS'}, inplace= True )
+# Cleaning
+del hojas_dict_10,df_NCGLcasco_bdx, df_NCGLpandi_bdx, df_NCGLtrans_bdx,df_NCGLplat_bdx
+# Debug
+#df_bdx_10.to_excel(fr'{ruta_procesados}/df_bdx_10.xlsx',index=False)
+#### [code]
+# ATLAS POLICIES FROM 2019-2021
+hojas_dict_11 = pd.read_excel(path_bdx_11, sheet_name=None, header = None)
+columns_selected = columns_selected = ['#','INWARD POLICY N°','CLAIM NUMBER','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','CEDANT OBSERVATIONS','KOT OBSERVATIONS']
+# Desagregate the dataframes
+df_atlas03pandi_bdx = import_format(hojas_dict_11['P&I_Pandi'])
+df_atlas03pandi_bdx['INWARD POLICY N°'] = 'E01-2-60-000000003_0000-0-1'
+df_atlas03pandi_bdx = df_atlas03pandi_bdx[columns_selected]
+#
+df_atlas03ferreo_bdx = import_format(hojas_dict_11['Ferreo'])
+df_atlas03ferreo_bdx['INWARD POLICY N°'] = 'E01-2-60-000000003_0000-0-1'
+df_atlas03ferreo_bdx.rename( columns = { 'GROSS RESERVE (usd)':'GROSS RESERVE'  }, inplace= True) # Rename of the column
+df_atlas03ferreo_bdx = df_atlas03ferreo_bdx[columns_selected]
+#
+df_atlas03casco_bdx = import_format(hojas_dict_11['Casco y Maquinaria'])
+df_atlas03casco_bdx['INWARD POLICY N°'] = 'E01-2-60-000000003_0000-0-1'
+df_atlas03casco_bdx = df_atlas03casco_bdx[columns_selected]
+#
+df_atlas03flet_bdx = import_format(hojas_dict_11['Fletadores PMI RCcasco'])
+df_atlas03flet_bdx['INWARD POLICY N°'] = 'E01-2-60-000000003_0000-0-1'
+df_atlas03flet_bdx = df_atlas03flet_bdx[columns_selected]
+#
+df_atlas03carga_bdx = import_format(hojas_dict_11['Carga D y V'])
+df_atlas03carga_bdx['INWARD POLICY N°'] = 'E01-2-60-000000003_0000-0-1'
+df_atlas03carga_bdx = df_atlas03carga_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_11 = concat_bdx_with_source([
+    (df_atlas03pandi_bdx, path_bdx_11, 'P&I_Pandi'),
+    (df_atlas03ferreo_bdx, path_bdx_11, 'Ferreo'),
+    (df_atlas03casco_bdx, path_bdx_11, 'Casco y Maquinaria'),
+    (df_atlas03flet_bdx, path_bdx_11, 'Fletadores PMI RCcasco'),
+    (df_atlas03carga_bdx, path_bdx_11, 'Carga D y V'),
+])
+df_bdx_11.rename(columns= {'D.O.L.':'DATE OF LOSS','D.O.R.' :'DATE OF REPORT'}, inplace= True)
+# Cleaning
+del hojas_dict_11,df_atlas03pandi_bdx, df_atlas03ferreo_bdx, df_atlas03casco_bdx,df_atlas03flet_bdx,df_atlas03carga_bdx
+# Debug
+#df_bdx_11.to_excel(fr'{ruta_procesados}/df_bdx_11.xlsx',index=False)
+#### [code]
+# MAPFRE POLICIES FROM 2021-2023
+hojas_dict_12 = pd.read_excel(path_bdx_12, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+columns_selected = columns_selected = ['#','INWARD POLICY N°','CLAIM NUMBER','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE (USD)','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','CEDANT OBSERVATIONS','KOT OBSERVATIONS']
+def seleccionar_columnas(df):
+    # Algunas hojas traen 'GROSS RESERVE' sin '(USD)' (p. ej. Ferreo, Casco, P&I en 2026)
+    if 'GROSS RESERVE (USD)' not in df.columns and 'GROSS RESERVE' in df.columns:
+        df = df.rename(columns={'GROSS RESERVE': 'GROSS RESERVE (USD)'})
+    df = df[columns_selected]
+    # El resto del pipeline (OSLR) usa 'GROSS RESERVE' sin '(USD)'
+    return df.rename(columns={'GROSS RESERVE (USD)': 'GROSS RESERVE'})
+#Desagregate the dataframes
+df_mapfrecarga_bdx = import_format(hojas_dict_12['Carga B y P'])
+df_mapfrecarga_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfrecarga_bdx = seleccionar_columnas(df_mapfrecarga_bdx)
+#
+df_mapfreferreo_bdx = import_format(hojas_dict_12['Ferreo'])
+df_mapfreferreo_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfreferreo_bdx = seleccionar_columnas(df_mapfreferreo_bdx)
+#
+df_mapfrepi_bdx = import_format(hojas_dict_12['P&I'])
+df_mapfrepi_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfrepi_bdx = seleccionar_columnas(df_mapfrepi_bdx)
+#
+df_mapfrecasco_bdx = import_format(hojas_dict_12['Casco'])
+df_mapfrecasco_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfrecasco_bdx = seleccionar_columnas(df_mapfrecasco_bdx)
+#
+df_mapfreflet_bdx = import_format(hojas_dict_12['Fletadores RC PMI'])
+df_mapfreflet_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfreflet_bdx = seleccionar_columnas(df_mapfreflet_bdx)
+#
+df_mapfreplat_bdx = import_format(hojas_dict_12['PlataformasMoviles'])
+df_mapfreplat_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfreplat_bdx = seleccionar_columnas(df_mapfreplat_bdx)
+#
+df_mapfrecash_bdx = import_format(hojas_dict_12['Remesas y existencias de dinero'])
+df_mapfrecash_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfrecash_bdx = seleccionar_columnas(df_mapfrecash_bdx)
+#
+df_mapfreothers_bdx = import_format(hojas_dict_12['Antigüedades, obras de arte'])
+df_mapfreothers_bdx['INWARD POLICY N°'] = 'NCGL-070-1002258'
+df_mapfreothers_bdx = seleccionar_columnas(df_mapfreothers_bdx)
+# Append the data from the processed df to the consolidated df
+df_bdx_12 = concat_bdx_with_source([
+    (df_mapfrecarga_bdx, path_bdx_12, 'Carga B y P'),
+    (df_mapfreferreo_bdx, path_bdx_12, 'Ferreo'),
+    (df_mapfrepi_bdx, path_bdx_12, 'P&I'),
+    (df_mapfrecasco_bdx, path_bdx_12, 'Casco'),
+    (df_mapfreflet_bdx, path_bdx_12, 'Fletadores RC PMI'),
+    (df_mapfreplat_bdx, path_bdx_12, 'PlataformasMoviles'),
+    (df_mapfrecash_bdx, path_bdx_12, 'Remesas y existencias de dinero'),
+    (df_mapfreothers_bdx, path_bdx_12, 'Antigüedades, obras de arte'),
+])
+df_bdx_12.rename(columns= {'D.O.L.':'DATE OF LOSS', 'D.O.R.':'DATE OF REPORT'}, inplace= True)
+# Cleaning
+del hojas_dict_12,df_mapfrecarga_bdx, df_mapfreferreo_bdx, df_mapfrepi_bdx,df_mapfrecasco_bdx,df_mapfreflet_bdx,df_mapfreplat_bdx,df_mapfrecash_bdx,df_mapfreothers_bdx
+# Optional: export for debugging
+#df_bdx_12.to_excel(fr'{ruta_procesados}/df_bdx_12.xlsx',index=False)
+#### [code]
+# ATLAS POLICIES FROM 2023-2025
+hojas_dict_13 = pd.read_excel(path_bdx_13, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+columns_selected = columns_selected = ['#','INWARD POLICY N°','CLAIM NUMBER','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','CEDANT OBSERVATIONS','KOT OBSERVATIONS']
+# Desagregate the dataframes
+df_atlas10casco_bdx = import_format(hojas_dict_13['Casco y Maquinaria'])
+df_atlas10casco_bdx['INWARD POLICY N°'] = 'E01-2-60-000000010_0000-0-1'
+df_atlas10casco_bdx = df_atlas10casco_bdx[columns_selected]
+#
+df_atlas10carga_bdx = import_format(hojas_dict_13['D Y V'])
+df_atlas10carga_bdx['INWARD POLICY N°'] = 'E01-2-60-000000010_0000-0-1'
+df_atlas10carga_bdx = df_atlas10carga_bdx[columns_selected]
+#
+df_atlas10ferreo_bdx = import_format(hojas_dict_13['FERREO'])
+df_atlas10ferreo_bdx['INWARD POLICY N°'] = 'E01-2-60-000000010_0000-0-1'
+df_atlas10ferreo_bdx = df_atlas10ferreo_bdx[columns_selected]
+#
+df_atlas10pmi_bdx = import_format(hojas_dict_13['PMI'])
+df_atlas10pmi_bdx['INWARD POLICY N°'] = 'E01-2-60-000000010_0000-0-1'
+df_atlas10pmi_bdx = df_atlas10pmi_bdx[columns_selected]
+#
+df_atlas10pandi_bdx = import_format(hojas_dict_13['P&I_Pandi'])
+df_atlas10pandi_bdx['INWARD POLICY N°'] = 'E01-2-60-000000010_0000-0-1'
+df_atlas10pandi_bdx = df_atlas10pandi_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_13 = concat_bdx_with_source([
+    (df_atlas10casco_bdx, path_bdx_13, 'Casco y Maquinaria'),
+    (df_atlas10carga_bdx, path_bdx_13, 'D Y V'),
+    (df_atlas10ferreo_bdx, path_bdx_13, 'FERREO'),
+    (df_atlas10pmi_bdx, path_bdx_13, 'PMI'),
+    (df_atlas10pandi_bdx, path_bdx_13, 'P&I_Pandi'),
+])
+df_bdx_13.rename(columns= {'D.O.L.':'DATE OF LOSS', 'D.O.R.': 'DATE OF REPORT'} ,inplace= True)
+# Cleaning
+del hojas_dict_13,df_atlas10casco_bdx,df_atlas10carga_bdx,df_atlas10ferreo_bdx,df_atlas10pmi_bdx,df_atlas10pandi_bdx
+# Debug
+#df_bdx_13.to_excel(fr'{ruta_procesados}/df_bdx_13.xlsx',index=False)
+#### [code]
+# Inbursa Policy (Added at the end)
+hojas_dict_14 = pd.read_excel(path_bdx_14, sheet_name=None, header = None) #This returns a dictionary of dataframes, where each key is a dataframe
+columns_selected = columns_selected = ['#','INWARD POLICY N°','CLAIM NUMBER','REF. PEMEX','SUBSIDIARY','D.O.L.','D.O.R.','GROSS RESERVE','DEDUCTIBLE','Net Reserve (USD)', 'COVERAGE','LOCATION','DESCRIPTION','STATUS','CEDANT OBSERVATIONS','KOT OBSERVATIONS']
+
+#Desagregate the dataframes
+df_mapfre2carga_bdx = import_format(hojas_dict_14['Carga B y P'])
+df_mapfre2carga_bdx['INWARD POLICY N°'] = "3612100000008"
+df_mapfre2carga_bdx = df_mapfre2carga_bdx[columns_selected]
+#
+df_mapfre2ferreo_bdx = import_format(hojas_dict_14['Ferreo'])
+df_mapfre2ferreo_bdx['INWARD POLICY N°'] = "3612100000008"
+df_mapfre2ferreo_bdx = df_mapfre2ferreo_bdx[columns_selected]
+#
+df_mapfre2pi_bdx = import_format(hojas_dict_14['P&I'])
+df_mapfre2pi_bdx['INWARD POLICY N°'] = "3612100000008"
+df_mapfre2pi_bdx = df_mapfre2pi_bdx[columns_selected]
+#
+df_mapfre2casco_bdx = import_format(hojas_dict_14['Casco'])
+df_mapfre2casco_bdx['INWARD POLICY N°'] = "3612100000008"
+df_mapfre2casco_bdx = df_mapfre2casco_bdx[columns_selected]
+#
+df_mapfre2flet_bdx = import_format(hojas_dict_14['FletadoresRC PMI'])
+df_mapfre2flet_bdx['INWARD POLICY N°'] = "3612100000008"
+df_mapfre2flet_bdx = df_mapfre2flet_bdx[columns_selected]
+# Append the data from the processed df to the consolidated df
+df_bdx_14 = concat_bdx_with_source([
+    (df_mapfre2carga_bdx, path_bdx_14, 'Carga B y P'),
+    (df_mapfre2ferreo_bdx, path_bdx_14, 'Ferreo'),
+    (df_mapfre2pi_bdx, path_bdx_14, 'P&I'),
+    (df_mapfre2casco_bdx, path_bdx_14, 'Casco'),
+    (df_mapfre2flet_bdx, path_bdx_14, 'FletadoresRC PMI'),
+])
+df_bdx_14.rename(columns= {'D.O.L.':'DATE OF LOSS', 'D.O.R.':'DATE OF REPORT'}, inplace= True)
+# Cleaning
+del hojas_dict_14,df_mapfre2carga_bdx, df_mapfre2ferreo_bdx, df_mapfre2pi_bdx,df_mapfre2casco_bdx,df_mapfre2flet_bdx
+# Optional: export for debugging
+#df_bdx_14.to_excel(fr'{ruta_procesados}/df_bdx_14.xlsx',index=False)
+#### [markdown]
+### 5.1 Debugging for NCGL-070-1002258
+#### [code]
+# =============================================================================
+# DEBUGGING: Monitor de registros para la póliza NCGL-070-1002258
+# =============================================================================
+# Función para rastrear registros de la póliza específica
+def check_policy_records(dataframe, policy_name, stage_name):
+    """Función para contar y mostrar registros de una póliza específica en cada etapa"""
+    count = len(dataframe[dataframe['INWARD POLICY N°'] == policy_name])
+    print(f"[{stage_name}] Póliza {policy_name}: {count} registros")
+    return count
+# Inicializamos un diccionario para rastrear
+tracking_policy = {}
+# Rastrear después de consolidación de BDX
+if 'df_bdx_consolidated' in locals():
+    tracking_policy['After BDX Consolidation'] = check_policy_records(df_bdx_consolidated, 'NCGL-070-1002258', 'BDX Consolidation')
+#### [markdown]
+## 6. Creation of BDX Database
+
+#### [code]
+# =============================================================================
+# Section 6: Creation of BDX database
+# =============================================================================
+
+# Consolidated Dataframe: concat only existing df_bdx_* variables
+df_list = [globals()[f'df_bdx_{i}'] for i in range(6, 15) if f'df_bdx_{i}' in globals()]
+if not df_list:
+    raise RuntimeError('No se encontraron dataframes df_bdx_6..df_bdx_14 en el entorno. Revisa las lecturas anteriores.')
+
+# Diagnóstico de columnas duplicadas ANTES del concat.
+_nombres_dfbdx = [f'df_bdx_{i}' for i in range(6, 15) if f'df_bdx_{i}' in globals()]
+_hay_duplicados = False
+for _nombre, _df in zip(_nombres_dfbdx, df_list):
+    _dup_cols = _df.columns[_df.columns.duplicated()].unique().tolist()
+    if _dup_cols:
+        _hay_duplicados = True
+        print(f"❌ {_nombre} tiene columnas duplicadas: {_dup_cols}")
+if _hay_duplicados:
+    raise ValueError(
+        "Hay columnas duplicadas en uno o más df_bdx_X (ver detalle arriba). "
+        "Revisa el header de esa hoja en el Excel de origen — probablemente "
+        "hay celdas combinadas que generan un nombre de columna repetido."
+    )
+del _nombres_dfbdx, _hay_duplicados
+
+df_bdx_consolidated = pd.concat(df_list, ignore_index=True)
+
+# Cleaning of individual dataframes: delete only existing keys
+for i in range(1, 15):
+    key = f'df_bdx_{i}'
+    if key in globals():
+        del globals()[key]
+# Clening of list
+del df_list
+
+# Format variables
+list_string = ['#','CLAIM NUMBER', 'REF. PEMEX','SUBSIDIARY','LOCATION', 'DESCRIPTION',	'STATUS']
+for col in list_string:
+    df_bdx_consolidated[col] = df_bdx_consolidated[col].astype('string').str.strip()
+
+# Numerical format
+list_numeric = ['GROSS RESERVE', 'DEDUCTIBLE']
+for col in list_numeric:
+    df_bdx_consolidated[col] = pd.to_numeric(df_bdx_consolidated[col], errors='coerce')
+    # Replace 0 with NaN, this is to simplify the conditions
+    df_bdx_consolidated.loc[df_bdx_consolidated[col] == 0, col] = np.nan
+
+# 'Net Reserve (USD)' se convierte a numérico, pero SIN el swap de
+# 0 -> NaN (a diferencia de GROSS RESERVE/DEDUCTIBLE): un 0 en Net Reserve
+# es un valor válido (reserva neta cero) y debe preservarse para la
+# validación de OSLR en el Programa 02.
+df_bdx_consolidated['Net Reserve (USD)'] = pd.to_numeric(df_bdx_consolidated['Net Reserve (USD)'], errors='coerce')
+
+# Optional: export for debugging
+df_bdx_consolidated.to_excel(fr'{ruta_procesados}/{AñoMes}_BDX_Marine.xlsx' , index=False)
+
+# ======================== Cleaning of consolidated dataframe ======================== #
+
+# ================= Known errors ================= #
+
+# Move 'GROSS RESERVE' and 'DEDUCTIBLE' one row up if necessary
+mask = (df_bdx_consolidated['CLAIM NUMBER'] == '35100 3041999') & df_bdx_consolidated[['GROSS RESERVE', 'DEDUCTIBLE']].isna().all(axis=1)
+
+# Apply only if true
+# Aplicar el shift globalmente primero, y luego filtrar solo las filas de la máscara
+df_bdx_consolidated.loc[mask, ['GROSS RESERVE', 'DEDUCTIBLE']] = (
+    df_bdx_consolidated[['GROSS RESERVE', 'DEDUCTIBLE']].shift(-1).loc[mask]
+)
+# Claim 51242741 #87, duplicated, we delete that record
+df_bdx_consolidated = df_bdx_consolidated[~((df_bdx_consolidated['CLAIM NUMBER'] == '51242741') & (df_bdx_consolidated['#'] == '87'))].reset_index(drop= True)
+
+# ===================================================================================== #
+
+# Quick Revision of records with empty CLAIM NUMBER
+mask_review = (df_bdx_consolidated['CLAIM NUMBER'].isna()) & \
+              ((~df_bdx_consolidated['GROSS RESERVE'].isna()) | (~df_bdx_consolidated['DEDUCTIBLE'].isna()))
+# Creation of review dataframe
+df_bdx_review_empty = df_bdx_consolidated[mask_review]
+# Optional: export for debugging
+#df_bdx_review_empty.to_excel(fr'{ruta_procesados}/review_empty.xlsx', index= False)
+
+# Visualize the records with error
+print('Registros con CLAIM NUMBER vacío, pero con montos: ' )
+print(df_bdx_review_empty[['INWARD POLICY N°','CLAIM NUMBER','DEDUCTIBLE']])
+# Notes: Claim #3612100000008, this claim has a duplicated deductible
+
+# After the review, drop the records with empty claim number
+# Drop records with empty claim number
+df_bdx_consolidated = df_bdx_consolidated.loc[~df_bdx_consolidated['CLAIM NUMBER'].isna()].reset_index(drop=True)
+
+# Optional: export for debugging
+#df_bdx_consolidated.to_excel(fr'{ruta_procesados}/consolidado.xlsx', index= False)
+
+# ======================== Creation of Lob-Inward ======================== #
+# Se usa map_cover_to_lob() definida en Section 4B.
+# clean_cover_text() se aplica primero, resolviendo: truncados, parentesis
+# legacy, abreviaturas y mezcla de idiomas antes de buscar en el crosswalk.
+
+# Unificar nombre de columna: algunos BDX usan 'COVERAGE', otros 'COVER'
+if 'COVERAGE' in df_bdx_consolidated.columns and 'COVER' not in df_bdx_consolidated.columns:
+    df_bdx_consolidated.rename(columns={'COVERAGE': 'COVER'}, inplace=True)
+elif 'COVERAGE' in df_bdx_consolidated.columns and 'COVER' in df_bdx_consolidated.columns:
+    df_bdx_consolidated['COVER'] = df_bdx_consolidated['COVER'].fillna(df_bdx_consolidated['COVERAGE'])
+    df_bdx_consolidated.drop(columns=['COVERAGE'], inplace=True)
+
+# 1. Columna auxiliar con el texto limpio (util para auditoria)
+df_bdx_consolidated['COVER'] = df_bdx_consolidated['COVER'].apply(
+    lambda x: clean_cover_text(str(x)) if not pd.isna(x) else x
+)
+#### [code]
+# =============================================================================
+# AUDITORÍA: Catálogo raw de COVER/COVERAGE antes del crosswalk
+# =============================================================================
+
+# 1. Unificar nombre de columna
+if 'COVERAGE' in df_bdx_consolidated.columns and 'COVER' not in df_bdx_consolidated.columns:
+    df_bdx_consolidated.rename(columns={'COVERAGE': 'COVER'}, inplace=True)
+elif 'COVERAGE' in df_bdx_consolidated.columns and 'COVER' in df_bdx_consolidated.columns:
+    df_bdx_consolidated['COVER'] = df_bdx_consolidated['COVER'].fillna(df_bdx_consolidated['COVERAGE'])
+    df_bdx_consolidated.drop(columns=['COVERAGE'], inplace=True)
+
+# 2. Preservar el texto RAW intacto
+df_bdx_consolidated['COVER_RAW'] = df_bdx_consolidated['COVER'].astype(str).str.strip()
+
+# 3. Catálogo detallado: COVER_RAW x INWARD POLICY N°
+df_cover_catalog = (
+    df_bdx_consolidated
+    .assign(COVER_RAW_UPPER=df_bdx_consolidated['COVER_RAW'].str.upper())
+    .groupby(['COVER_RAW', 'COVER_RAW_UPPER', 'INWARD POLICY N°'], dropna=False)
+    .agg(N_REGISTROS=('CLAIM NUMBER', 'count'), EJEMPLO_CLAIM=('CLAIM NUMBER', 'first'))
+    .reset_index()
+    .sort_values(['COVER_RAW_UPPER', 'INWARD POLICY N°'])
+    .drop(columns=['COVER_RAW_UPPER'])
+    .reset_index(drop=True)
+)
+
+# 4. Vista resumida
+df_cover_unique = (
+    df_bdx_consolidated
+    .groupby(df_bdx_consolidated['COVER_RAW'].str.upper().rename('COVER_RAW_UPPER'), dropna=False)
+    .agg(
+        COVER_RAW_ORIGINAL=('COVER_RAW', 'first'),
+        N_REGISTROS=('CLAIM NUMBER', 'count'),
+        N_POLIZAS=('INWARD POLICY N°', 'nunique')
+    )
+    .reset_index()
+)
+# Apply the mapping transformation outside the aggregation
+df_cover_unique['COVER'] = df_cover_unique['COVER_RAW_ORIGINAL'].apply(map_cover_to_lob)
+# Sort and clean up indices
+df_cover_unique = (
+    df_cover_unique
+    .sort_values('N_REGISTROS', ascending=False)
+    .reset_index(drop=True)
+)
+print(f'Valores únicos de COVER/COVERAGE en BDX consolidado: {len(df_cover_unique)}')
+print(df_cover_unique.to_string(index=False))
+
+# 5. Exportar a Excel
+ruta_cat = fr'{ruta_incidencias}/Catalogo_COVER_RAW_{AñoMes}.xlsx'
+with pd.ExcelWriter(ruta_cat, engine='openpyxl') as writer:
+    df_cover_unique.to_excel(writer, sheet_name='Resumen', index=False)
+    df_cover_catalog.to_excel(writer, sheet_name='Detalle_por_Poliza', index=False)
+print(f'Catálogo exportado -> {ruta_cat}')
+#### [code]
+# =============================================================================
+# DIAGNOSTICO: BDX/hojas donde COVER='CARGA' Y 'CARGO' y SUBSIDIARY es Etileno
+# =============================================================================
+
+# 1. Ampliamos el set de validación con regex para mayor flexibilidad y lo traemos de config_marine.py
+subsidiarias_ferreo_validas = SUBSIDIARIAS_FERREO  # Desde config_marine.py
+
+_df_diag_etileno = df_bdx_consolidated.copy()
+
+# 2. Normalización agresiva (Quitamos acentos y colapsamos múltiples espacios a uno solo)
+_df_diag_etileno['SUBSIDIARY_NORM'] = (
+    _df_diag_etileno['SUBSIDIARY']
+    .fillna('')
+    .astype(str)
+    .str.upper()
+    .str.normalize('NFKD').str.encode('ascii', errors='ignore').str.decode('utf-8') # Quita acentos (É -> E)
+    .str.replace(r'\s+', ' ', regex=True) # Convierte múltiples espacios/tabs en un solo espacio
+    .str.strip()
+)
+
+# 3. Normalizamos también la columna COVER por si acaso viene con espacios o minúsculas
+_df_diag_etileno['COVER_NORM'] = _df_diag_etileno['COVER'].fillna('').astype(str).str.upper().str.strip()
+
+# 4. Creamos la máscara corregida
+mask_diag_etileno = (
+    _df_diag_etileno['COVER_NORM'].isin(['CARGO', 'CARGA', 'TRANSPORTE', 'TRANSPORTE / CONTAMINACION', 'TRANSPORTE/CONTAMINACION'])
+    & _df_diag_etileno['SUBSIDIARY_NORM'].isin(subsidiarias_ferreo_validas)
+)
+
+# 5. Agrupación del diagnóstico
+diagnostico_carga_etileno = (
+    _df_diag_etileno.loc[mask_diag_etileno]
+    .groupby(['BDX_SOURCE_FILE', 'BDX_SOURCE_SHEET', 'SUBSIDIARY'], dropna=False)
+    .agg(
+        N_SINIESTROS=('CLAIM NUMBER', 'count'),
+        EJEMPLO_CLAIM=('CLAIM NUMBER', 'first'),
+        POLIZAS=('INWARD POLICY N°', lambda x: ', '.join(sorted(str(v) for v in x.dropna().unique())))
+    )
+    .reset_index()
+    .sort_values(['BDX_SOURCE_FILE', 'BDX_SOURCE_SHEET', 'SUBSIDIARY'])
+    .reset_index(drop=True)
+)
+
+print(f"Registros CARGO/CARGA + Etileno: {int(mask_diag_etileno.sum())}")
+diagnostico_carga_etileno
+#### [code]
+# =============================================================================
+# VALIDACION: Registros con POLIETILENO en DESCRIPTION deben tener subsidiaria permitida
+# =============================================================================
+subsidiarias_ferreo_validas = SUBSIDIARIAS_FERREO  # Desde config_marine.py
+
+_df_val_ferreo = df_bdx_consolidated.copy()
+
+_df_val_ferreo['DESCRIPTION_NORM'] = (
+    _df_val_ferreo['DESCRIPTION']
+    .fillna('')
+    .astype(str)
+    .str.upper()
+    .str.normalize('NFKD').str.encode('ascii', errors='ignore').str.decode('utf-8')
+    .str.strip()
+)
+_df_val_ferreo['SUBSIDIARY_NORM'] = (
+    _df_val_ferreo['SUBSIDIARY']
+    .fillna('')
+    .astype(str)
+    .str.upper()
+    .str.strip()
+)
+
+# 1. Registros que mencionan POLIETILENO en DESCRIPTION
+mask_polietileno = _df_val_ferreo['DESCRIPTION_NORM'].str.contains('POLIETILENO', na=False)
+
+# 2. De esos, los que tienen subsidiaria NO permitida
+mask_subsidiaria_invalida = (
+    mask_polietileno
+    & ~_df_val_ferreo['SUBSIDIARY_NORM'].isin(subsidiarias_ferreo_validas)
+)
+
+if mask_subsidiaria_invalida.any():
+    subsidiarias_nuevas = (
+        _df_val_ferreo.loc[mask_subsidiaria_invalida]
+        .groupby(['BDX_SOURCE_FILE', 'BDX_SOURCE_SHEET', 'SUBSIDIARY'], dropna=False)
+        .agg(
+            N_SINIESTROS=('CLAIM NUMBER', 'count'),
+            EJEMPLO_CLAIM=('CLAIM NUMBER', 'first'),
+            POLIZAS=('INWARD POLICY N°', lambda x: ', '.join(sorted(str(v) for v in x.dropna().unique())))
+        )
+        .reset_index()
+        .sort_values(['BDX_SOURCE_FILE', 'BDX_SOURCE_SHEET', 'SUBSIDIARY'])
+    )
+    raise ValueError(
+        "Registros con POLIETILENO en DESCRIPTION tienen subsidiaria no permitida.\n"
+        f"Revisar antes de continuar:\n{subsidiarias_nuevas.to_string(index=False)}"
+    )
+
+print(f'OK: {int(mask_polietileno.sum())} registros con POLIETILENO — todas las subsidiarias dentro del catálogo.')
+#### [code]
+# Sobrescribimos la columna COVER con el texto corregido y limpio
+df_bdx_consolidated['COVER'] = df_bdx_consolidated['COVER'].map(map_cover_to_lob)
+# Creamos Lob-Inward
+maplobinward = MAP_LOB_INWARD  # Desde config_marine.py
+
+df_bdx_consolidated['LoB-Inward'] = df_bdx_consolidated['COVER'].map(maplobinward)
+
+# ========= Handmade Modifications ========= #
+df_bdx_consolidated.loc[df_bdx_consolidated['CLAIM NUMBER'].isin(['35100 3049477','108638/2018','35100 3070073']), 'COVER'] = 'JACK-UPS(DAÑO FISICO)'
+
+subsidiarias_polietileno = SUBSIDIARIAS_POLIETILENO  # Desde config_marine.py
+
+subsidiary_norm = (
+    df_bdx_consolidated['SUBSIDIARY']
+    .fillna('')
+    .str.upper()
+    .str.strip()
+)
+
+mask_carga = df_bdx_consolidated['COVER'].eq('CARGO')
+mask_polietileno = subsidiary_norm.isin(subsidiarias_polietileno)
+
+mask_posible_etileno_nuevo = (
+    mask_carga
+    & subsidiary_norm.str.contains('ETILENO', na=False)
+    & ~mask_polietileno
+)
+
+subsidiarias_etileno_nuevas = sorted(
+    df_bdx_consolidated.loc[mask_posible_etileno_nuevo, 'SUBSIDIARY']
+    .dropna()
+    .unique()
+)
+
+if subsidiarias_etileno_nuevas:
+    raise ValueError(
+        "Se encontraron posibles nuevas subsidiarias de Etileno no contempladas. "
+        f"Revisar clasificación antes de continuar: {subsidiarias_etileno_nuevas}"
+    )
+
+df_bdx_consolidated.loc[mask_carga & mask_polietileno, 'COVER'] = 'CARGA POLIETILENO'
+
+# Correcciones puntuales de COVER cuando el BDX trae filas duplicadas/vacias
+manual_cover_fixes = {
+    '2054/2019': 'P&I',
+    '8866/2019': 'CASCO Y MAQ.',
+    '1980/2024': 'RC FLETADORES(PMI)',
+}
+claim_key = df_bdx_consolidated['CLAIM NUMBER'].astype(str).str.replace(' ', '', regex=False)
+for claim, cover in manual_cover_fixes.items():
+    mask_claim = claim_key.eq(claim)
+    df_bdx_consolidated.loc[mask_claim & df_bdx_consolidated['COVER'].isna(), 'COVER'] = cover
+    df_bdx_consolidated.loc[mask_claim & df_bdx_consolidated['LoB-Inward'].isna(), 'LoB-Inward'] = maplobinward.get(cover, cover)
+#### [code]
+# Reporte de huerfanos: coberturas que no hicieron match en el catalogo
+df_orphans = get_orphan_covers(
+    df_bdx_consolidated,
+    cover_col   = 'COVER',
+    lob_col     = 'LoB-Inward',
+    export_path = fr'{ruta_incidencias}/Huerfanos_COVER_{AñoMes}.xlsx'  # None para no exportar
+)
+# Si df_orphans no esta vacio, agrega las nuevas claves a COVER_CROSSWALK en Section 4B.
+
+# Claim number 621/2021 has duplicated deductible, delete the deductible of one of the records
+df_bdx_consolidated.loc[(df_bdx_consolidated["#"] == "105.1") & (df_bdx_consolidated["CLAIM NUMBER"] == "621 / 2021" ), 'DEDUCTIBLE'] = 0
+
+# Claim number = '51242741' y #87, duplicated claim in BDX
+df_bdx_consolidated = df_bdx_consolidated[ ~((df_bdx_consolidated['CLAIM NUMBER'] == '51242741') & (df_bdx_consolidated ['#'] == '87'))]
+
+# Claim Number 10205839-A, it should be 10205839
+df_bdx_consolidated.loc[df_bdx_consolidated['CLAIM NUMBER'] == '10205839-A' , 'CLAIM NUMBER'] = '10205839'
+# ========================================== #
+
+# ========= Add the columns of policy period ========= #
+dict_startdate = DICT_POLICY_START  # Desde config_marine.py
+
+dict_enddate = DICT_POLICY_END  # Desde config_marine.py
+
+# ==================================================== #
+
+# ======================== Dates ======================== #
+# Start and End date creation
+df_bdx_consolidated['POLICY PERIOD START DATE'] = df_bdx_consolidated['INWARD POLICY N°'].map(dict_startdate)
+df_bdx_consolidated['POLICY PERIOD END DATE'] = df_bdx_consolidated['INWARD POLICY N°'].map(dict_enddate)
+
+# Date columns
+list_date = ['DATE OF LOSS','DATE OF REPORT','POLICY PERIOD START DATE','POLICY PERIOD END DATE']
+for cols in list_date:
+    df_bdx_consolidated[cols] = pd.to_datetime(df_bdx_consolidated[cols], dayfirst = True, errors='coerce')
+
+
+# ======================== Format and cleaning ======================== #
+# Delete all the spaces in 'CLAIM NUMBER'
+df_bdx_consolidated['CLAIM NUMBER ORIGINAL'] = df_bdx_consolidated['CLAIM NUMBER']
+
+df_bdx_consolidated['CLAIM NUMBER'] = (
+    df_bdx_consolidated['CLAIM NUMBER']
+    .astype(str)
+    .str.strip()
+    .str.lstrip("'")
+    .str.replace(r'\s+', '', regex=True)
+)
+#Delete all the 0's at the begginin' of the policie CJ2000250200
+mask = ((df_bdx_consolidated['INWARD POLICY N°'] == 'CJ2000250200') | (df_bdx_consolidated['INWARD POLICY N°'] == 'M9000324'))
+df_bdx_consolidated.loc[mask, 'CLAIM NUMBER'] = df_bdx_consolidated.loc[mask, 'CLAIM NUMBER'].apply(lambda x: str(x).lstrip('0') if not pd.isna(x) else x)
+
+# Duplicated Drop
+# The following claim numbers have claim number duplicated but refering to the same claim, we drop the duplicated records
+list_dup_bdx = ['8703/2019','4098/2020','3415/2019','4213/2019','244/2021','321361640000032','5727/2023',
+                '3539/2019','322361640000011','323361640000021','1237/2020'
+]
+
+# Drop duplicated records in list_dup_bdx
+df_bdx_consolidated = df_bdx_consolidated[~(
+    (df_bdx_consolidated['CLAIM NUMBER'].isin(list_dup_bdx)) &  # If 'CLAIM NUMBER' is on the list 'list_dup_bdx'
+    (df_bdx_consolidated.duplicated(subset=['CLAIM NUMBER'], keep='first'))  # Keep only the first record
+)]
+
+#### [markdown]
+Handmade Adjustment to have the information in case of a Deductible Variation, in general is prefered to modify the processed database from the previous month, as a working file
+#### [code]
+# ===== Handmade Adjustments after identifying the variations in deductible ===== #
+
+#if AñoMes == AAAAMM:
+#    df_bdx_consolidated.loc[(df_bdx_consolidated['CLAIM NUMBER'] == '6560/2020') & (df_bdx_consolidated['#'] == '13') , 'DEDUCTIBLE'] = 50000
+
+# ======================== New Variables ======================== #
+# Creation of variables that will help us cross the information
+df_bdx_consolidated['KEY DED'] = df_bdx_consolidated['CLAIM NUMBER'] +  "-" + df_bdx_consolidated['DEDUCTIBLE'].fillna(0).astype(int).astype('string')
+
+# Cleaning
+#del mask_review, mapping_dict,dict_startdate,dict_startdate
+
+# ============================================================================================ #
+# Optional: export for debugging                                                                 #
+df_bdx_consolidated.to_excel(fr'{ruta_procesados}/consolidado_bdx.xlsx', index= False)         #
+df_bdx_consolidated.to_pickle(fr'{ruta_procesados}/consolidado_bdx.pkl')                       #
+# ============================================================================================ #
+#### [markdown]
+## 7. Creation of monthly records database
+#### [code]
+# =============================================================================
+# Section 7: Creation of monthly records database
+# =============================================================================
+
+# Select only the records that are reported in the month of process
+# LIST_LEGACY used here (not list_legacy) because list_legacy is assigned in Section 8
+df_monthly = df_bdx_consolidated[
+    (df_bdx_consolidated['DATE OF REPORT'] >= date_start_period) &
+    (~df_bdx_consolidated['INWARD POLICY N°'].isin(LIST_LEGACY))
+]
+# Selection of records with a possible mistake
+df_monthly_errors = df_monthly[df_monthly['DATE OF LOSS']> date_end_period]
+# Show the records
+if df_monthly_errors.empty:
+    print('No tenemos registros con incidencia de fechas sobre la base mensual')
+else:
+    print('Los siguientes registros presentan incidencia en fecha en la base mensual(REVISAR):')
+    print(df_monthly_errors[['CLAIM NUMBER', 'DATE OF LOSS','INWARD POLICY N°']]) # Select only relevant columns
+
+# Flag to identify monthly records
+df_monthly['Monthly'] = 1
+# == Format adjustments == #
+df_monthly['LoB-Inward BDX'] = df_monthly['LoB-Inward']
+
+# Drop the columns that are not needed
+df_monthly.drop(columns=['#','KEY DED'] , inplace= True)
+
+print('La base de registros mensuales considera el inicio:')
+print(f'{date_start_period}')
+print('La base de registros mensuales considera el fin:')
+print(f'{date_end_period}')
+#### [markdown]
+## 8. Import and format over previous processed database
+#### [code]
+# =============================================================================
+# Section 8: Import and format over previous processed database.
+# =============================================================================
+ruta=r'C:\Users\IKAL14\OneDrive - Kot Insurance Company AG\Transporte, Carga y Embarcaciones'
+# ============= Uncomment if there´s an update ============= #
+df_act_db = pd.read_excel(fr'{ruta}/2026/{AñoMes_ant}/{AñoMes_ant}_Siniestros_Marine_PROCESADO.xlsx')
+df_act_db.to_pickle(fr'{route_actuarial}/{AñoMes_ant}_Siniestros_Marine.pkl')
+
+# ========================================================== #
+# Optional
+#df_act_db = pd.read_pickle(fr'{route_actuarial}/Marine_{AñoMes_ant}.pkl')
+
+# Correcciones de vigencia del historico (config_marine.CORRECCIONES_VIGENCIA_POLIZA): las filas
+# legacy se congelan tal como vienen, asi que una vigencia mal cargada se arrastraria siempre.
+for _pol, _fechas in CORRECCIONES_VIGENCIA_POLIZA.items():
+    _m_pol = df_act_db['INWARD POLICY N°'].astype(str).str.strip() == _pol
+    for _col, _val in _fechas.items():
+        if _col in df_act_db.columns and _m_pol.any():
+            df_act_db.loc[_m_pol, _col] = pd.to_datetime(_val)
+            print(f'Vigencia corregida en {int(_m_pol.sum())} fila(s) de {_pol}: {_col} = {_val}')
+
+# Normalizar COVER y LoB-Inward del historico al cargar
+_vacios = {'', 'NAN', 'NONE', 'N/A', '-', '.', 'NO ESPECIFICADO'}
+for col, mapping in [('COVER', COVER_MAP), ('LoB-Inward', MAP_LOB_INWARD)]:
+    if col in df_act_db.columns:
+        _norm = df_act_db[col].astype(str).str.upper().str.strip()
+        _mapped = _norm.map(mapping)
+        _mask_vacio = _norm.isin(_vacios)
+        df_act_db[col] = _mapped.where(~_mask_vacio, other=pd.NA)
+# Si COVER esta vacio, LoB-Inward tambien debe quedar vacio
+if 'COVER' in df_act_db.columns and 'LoB-Inward' in df_act_db.columns:
+    df_act_db.loc[df_act_db['COVER'].isna(), 'LoB-Inward'] = pd.NA
+#### [code]
+# ===== Creation of pivot database ===== #
+"""
+This database is the pivot i.e we take this database as the source of all the records
+This is made because the info in this database has been validated in the previous month
+"""
+
+# Select only Marine records
+df_act_db = df_act_db[(df_act_db['INWARD POLICY'] == '02-Marine')]
+
+# Delete all spaces (leading, trailing, and in between) in CLAIM NUMBER
+df_act_db['CLAIM NUMBER ORIGINAL'] = df_act_db['CLAIM NUMBER'] # Keep the original Claim Number
+df_act_db['CLAIM NUMBER'] = df_act_db['CLAIM NUMBER'].astype(str)  # FIX: convertir a string antes de regex
+df_act_db['CLAIM NUMBER'] = df_act_db['CLAIM NUMBER'].str.replace(r'\s+', '', regex=True)
+
+# Date conversion
+df_act_db['DATE OF LOSS'] = pd.to_datetime(df_act_db['DATE OF LOSS'], errors='coerce')
+df_act_db['DATE OF REPORT'] = pd.to_datetime(df_act_db['DATE OF REPORT'], errors='coerce')
+
+# Delete the records of  policies of subsidiary
+# Init the list of subsidiary companies
+list_subsidiary = LIST_SUBSIDIARY  # Desde config_marine.py
+
+# Init the list of legacy bdx(meaning we don´t have new deliveries of information)
+list_legacy = LIST_LEGACY  # Desde config_marine.py
+# Dropping the records if INWARD POLICY N° in list_subsidiary
+df_act_db = df_act_db.loc[~df_act_db['INWARD POLICY N°'].isin(list_subsidiary)].reset_index(drop= True)
+# This drop in claim number is justified in incidences AAAAMM
+df_act_db = df_act_db.loc[df_act_db['CLAIM NUMBER'] != '8434/2019'].reset_index(drop= True)
+
+# Print the number of original records
+print(f'Tenemos cargados {len(df_act_db)} registros originales cargados de la base actuarial')
+
+# =============================================================================
+# CORRECCION UNICA: consolidar duplicado historico de 108265/2018
+# =============================================================================
+# Este siniestro quedo en la base actuarial heredada (df_act_db, cargada del
+# procesado del mes anterior) dividido en 2 filas con distinto DEDUCTIBLE
+# (5000 y 0), porque el BDX original lo trae en 2 lineas (#458 y #458.1 -
+# ver Programa 01, Seccion 4C). Antes se manejaba excluyendolo del merge
+# (NOTAS='LEGACY INFO' en Seccion 10, ya retirado). El fix en import_format
+# (Seccion 4) evita que el problema se repita con el BDX NUEVO, pero no
+# corrige retroactivamente lo que ya quedo grabado en el historico: por eso
+# se fusiona aqui, una sola vez, antes de crear KEY DED.
+_claim_dup_historico = '108265/2018'
+_mask_dup_hist = df_act_db['CLAIM NUMBER'].astype(str).str.strip() == _claim_dup_historico
+_n_filas_dup = int(_mask_dup_hist.sum())
+
+if _n_filas_dup > 1:
+    _cols_sumar_hist = [c for c in [
+        'GROSS RESERVE', 'DEDUCTIBLE', 'Cumulative SALVAGE',
+        'Cumulative EXPENSES PAID', 'Cumulative VALUATION EXPENSES',
+        'Cumulative CLAIMS PAID', 'OSLR Inward'
+    ] if c in df_act_db.columns]
+
+    # ffill+bfill dentro del grupo: cualquier columna de identidad (STATUS,
+    # fechas, poliza, etc.) que venga completa SOLO en una de las filas se
+    # propaga a la fila base, sin asumir cual fila es "la buena".
+    _grupo_dup = df_act_db.loc[_mask_dup_hist].ffill().bfill()
+    _fila_base_dup = _grupo_dup.iloc[[0]].copy()
+    for col in _cols_sumar_hist:
+        _fila_base_dup[col] = df_act_db.loc[_mask_dup_hist, col].sum(skipna=True)
+
+    df_act_db = pd.concat([df_act_db.loc[~_mask_dup_hist], _fila_base_dup], ignore_index=True)
+    print(
+        f"Consolidado duplicado historico de {_claim_dup_historico}: {_n_filas_dup} filas -> 1 fila. "
+        f"GROSS RESERVE={_fila_base_dup['GROSS RESERVE'].iloc[0]:,.2f}, "
+        f"DEDUCTIBLE={_fila_base_dup['DEDUCTIBLE'].iloc[0]:,.2f}"
+    )
+    del _grupo_dup, _fila_base_dup, _cols_sumar_hist
+elif _n_filas_dup == 1:
+    print(f"{_claim_dup_historico} ya tiene una sola fila en df_act_db - nada que consolidar.")
+else:
+    print(f"AVISO: no se encontro {_claim_dup_historico} en df_act_db (pudo haberse consolidado ya en un mes anterior).")
+del _mask_dup_hist, _n_filas_dup
+
+# Creation of variables that will help us cross the information
+df_act_db['KEY DED'] = df_act_db['CLAIM NUMBER'] + "-" + df_act_db['DEDUCTIBLE'].round(0).astype(int).astype('string')
+#### [markdown]
+## 8b. Split estructural: legacy vs activos
+#### [code]
+# =============================================================================
+# Section 8b: Split estructural legacy / activos
+# =============================================================================
+# A partir de aqui, TODO el pipeline (validaciones, cruce con BDX, calculo de
+# reservas de las Secciones 9-12) opera UNICAMENTE sobre df_act_db (activos).
+# Las polizas legacy se aislan en df_act_db_legacy y no se reincorporan hasta
+# la Seccion 13, sin haber pasado por ningun merge o recalculo con el BDX del
+# mes. Esto garantiza estructuralmente que legacy no se pueda tocar por
+# descuido en una celda nueva que alguien agregue mas adelante.
+
+n_total_pre_split = len(df_act_db)
+
+df_act_db['INWARD POLICY N°'] = df_act_db['INWARD POLICY N°'].astype(str).str.strip()
+mask_legacy_split = df_act_db['INWARD POLICY N°'].isin(list_legacy)
+
+df_act_db_legacy = df_act_db.loc[mask_legacy_split].copy()
+df_act_db_legacy['NOTAS'] = 'LEGACY POLICY'
+df_act_db_legacy['_LEGACY_UID'] = df_act_db_legacy.index  # id unico y estable: 'KEY DED' puede repetirse entre polizas legacy,
+# esto sobrevive al concat(..., ignore_index=True) de la Seccion 13 y evita
+# que el guard de verificacion final haga un merge cartesiano por claves duplicadas.
+
+df_act_db = df_act_db.loc[~mask_legacy_split].reset_index(drop=True)
+
+# Validacion dura: si el split pierde o duplica registros, se detiene el proceso
+if len(df_act_db) + len(df_act_db_legacy) != n_total_pre_split:
+    raise ValueError(
+        f"GUARDIA LEGACY (nb1): el split perdio o duplico registros. "
+        f"Total antes: {n_total_pre_split}, activos: {len(df_act_db)}, "
+        f"legacy: {len(df_act_db_legacy)}."
+    )
+
+print(f'Split legacy/activos: {len(df_act_db)} activos, {len(df_act_db_legacy)} legacy (de {n_total_pre_split} totales)')
+
+#### [code]
+# =============================================================================
+# GUARDIA vs REFERENCIA FIJA (nb1, entrada): legacy no debe cambiar entre meses
+# =============================================================================
+# La base de partida (df_act_db_legacy) se compara contra la foto fija
+# Diccionarios/REF_LEGACY_AAAAMM.xlsx (AAAAMM MANUAL), no contra el mes anterior,
+# para que una base ya alterada no se propague. Si falla: restaurar las filas
+# legacy desde la referencia. GUARDIA_REF_ESTRICTA (config_marine.py) = False
+# solo advierte en vez de detener.
+verificar_legacy_vs_referencia(df_act_db_legacy, 'nb1 - base de partida')
+#### [code]
+# =====================================================================
+# VALIDACIÓN DE INTEGRIDAD: Conteo de registros del procesado anterior
+# =====================================================================
+
+MIN_REGISTROS_ESPERADOS = 3500
+
+print('\n' + '=' * 95)
+print('VALIDACIÓN DE INTEGRIDAD: Conteo de registros')
+print('=' * 95)
+
+n_registros_cargados = len(df_act_db)
+print(f'Registros cargados del procesado anterior: {n_registros_cargados:,}')
+print(f'Mínimo esperado: {MIN_REGISTROS_ESPERADOS:,}')
+
+if n_registros_cargados < MIN_REGISTROS_ESPERADOS:
+    pct_faltante = (1 - n_registros_cargados / MIN_REGISTROS_ESPERADOS) * 100
+    print(f'\n⚠️  ALERTA CRÍTICA: Faltan {MIN_REGISTROS_ESPERADOS - n_registros_cargados:,} registros ({pct_faltante:.1f}%)')
+else:
+    print(f'✅ Conteo de registros dentro del rango esperado')
+
+# Verificar que no hay CLAIM NUMBER null después de la limpieza
+n_null_cn = df_act_db['CLAIM NUMBER'].isna().sum()
+if n_null_cn > 0:
+    print(f'\n⚠️  ALERTA: {n_null_cn} registros con CLAIM NUMBER null')
+else:
+    print(f'✅ Todos los CLAIM NUMBER son válidos')
+
+cols_financieras = ['Cumulative CLAIMS PAID', 'Cumulative EXPENSES PAID', 'Cumulative VALUATION EXPENSES']
+print(f'\nTotales financieros del procesado anterior ({AñoMes_ant}):')
+for col in cols_financieras:
+    if col in df_act_db.columns:
+        print(f'  {col}: ${df_act_db[col].sum():>15,.2f}')
+print('=' * 95)
+
+#### [markdown]
+## 9. First Validation of Gross Reserve and Deductible
+#### [code]
+# =============================================================================
+# Section 9: First Validation of Gross Reserve and Deductible
+# =============================================================================
+
+# ============== Actuarial Database ============== #
+# We take the amounts in actuarial database
+df_actdb_val1 = df_act_db.groupby(['CLAIM NUMBER', 'INWARD POLICY N°','DATE OF LOSS','DATE OF REPORT','LoB-Inward']).agg({
+    'GROSS RESERVE': 'sum',
+    'DEDUCTIBLE': 'sum',
+    'Cumulative CLAIMS PAID': 'sum', # Aditional columns for conditionals
+    'OSLR Inward': 'sum'
+}).reset_index()
+
+# Drop the legacy policies for the review
+df_actdb_val1 = df_actdb_val1[~df_actdb_val1['INWARD POLICY N°'].isin(list_legacy)]
+
+# ============== BDX Database ============== #
+# We take the amounts in BDX database
+df_bdxdb_val1 = df_bdx_consolidated.groupby('CLAIM NUMBER').agg({
+    'GROSS RESERVE': 'sum',
+    'DEDUCTIBLE': 'sum'
+}).reset_index()
+
+# ========================================== #
+# Merge to compare numbers between databases
+df_val1 = pd.merge(df_actdb_val1,
+                   df_bdxdb_val1,
+                      on = 'CLAIM NUMBER',
+                      how= 'left',
+                      suffixes=('', ' BDX' ))
+
+# ====================== Cross Review ====================== #
+# List of known errors i.e identified records that don't cross and are awaiting an update
+list_nocross = ['1826/2019', #"Se agrega la palabra '- Cancelado' al final del numero de siniestro
+                '4650/2023', # "Se agrega el carácter ´.´al final del numero de siniestro
+                'AGG-2017-2018-MKOTI000117','AGG-2018-2019-MKOTI000118', #The following claims have a recognized issue in deductible
+                '63942114' # This record had an intern adjustment, we keep info of Actuarial DB
+                ]
+# NOTA: '351003048179' se saco de esta lista (ya se corrigio el deducible en el BDX,
+# ahora viene correctamente en USD) para que el siniestro vuelva a cruzar normal
+# con el BDX y refleje los valores actuales, incluido un posible $0.
+
+# Records that are NaN in GROSS RESERVE BDX and are not identified in list_nocross
+df_rev1 = df_val1[(df_val1['GROSS RESERVE BDX'].isna()) & (~df_val1['CLAIM NUMBER'].isin(list_nocross))]
+# Review of the records that don´t cross
+print("==============================================================================================")
+print("Lista de Registros que no están cruzando entre Base actuarial y BDX, revisar:")
+if df_rev1.empty:
+    print('No hay registros que no crucen y no esten identificados')
+else:
+    print(df_rev1)
+    df_rev1.to_excel(f'{ruta_procesados}/no_cruzan.xlsx', index= False)
+    print('Archivo de registros que no cruzan exportado correctamente a excel')
+
+# Cleaning
+#del df_rev1
+
+# ==================== Deductible variations review ==================== #
+# In this part of the process, if df_rev1 is empty we can fill the NaN with zero
+df_val1[['GROSS RESERVE BDX', 'DEDUCTIBLE BDX']] = df_val1[['GROSS RESERVE BDX', 'DEDUCTIBLE BDX']].fillna(0)
+df_val2 = df_val1.copy(deep=True) # Copy of the dataframe for the gross reserve deductible
+
+# Analyze the records that meet the folllowing criteria
+# -> Gross Reserve changed from 0 to positive in between months of analysis
+df_val1 = df_val1[((df_val1['GROSS RESERVE'].astype(int) == 0) & df_val1['GROSS RESERVE BDX'] > 0) | # Gross reserve changued from 0 to positive
+                  ((df_val1['GROSS RESERVE'] > 0) & df_val1['GROSS RESERVE BDX'] > 0)  # Gross reserve > 0 in actuarial database
+]
+
+# Deductible validation
+df_val1['DEDUCTIBLE VALIDATION'] = (df_val1['DEDUCTIBLE'] - df_val1['DEDUCTIBLE BDX']).round(0) #Round to int
+# Take the records that have diferences in the validation and that are not identifies en list_nocross
+df_rev11 = df_val1[(df_val1['DEDUCTIBLE VALIDATION'] != 0) & (~df_val1['CLAIM NUMBER'].isin(list_nocross)) ]
+
+print("==============================================================================================")
+print('Análisis de variación de deducible:')
+if df_rev11.empty:
+    print('No hay registros con variación de deducible') # Claim 351003048179 is awaiting response
+else:
+    print('Registros con variación de deducible')
+    df_rev11.to_excel(f'{ruta_procesados}/Validacion_deducible.xlsx', index= False) # Export
+    print('Archivo de variaciones deducible exportado correctamente')
+    print(df_rev11[['CLAIM NUMBER','DEDUCTIBLE VALIDATION']])
+print("==============================================================================================")
+
+# ==================== Gross reserve variations review ==================== #
+
+# List of exceptions
+list_exc = ['63942114', # Correct amounts, 2 different covers
+            '5726/2023' ] # Legacy Info
+
+# Analyze the records that meet the folllowing criteria
+# -> Records with variation in Gross Reserve,CL payments > 0 and open reserve(OSLR > 0)
+df_val2 = df_val2[
+    (df_val2['GROSS RESERVE'].round(0) != df_val2['GROSS RESERVE BDX'].round(0)) & # Records with variation in Gross reserve
+    (df_val2['Cumulative CLAIMS PAID'] > 0 ) & # Only consider records with claim payments
+    (df_val2['OSLR Inward'].round(0) == 0) & # And records with no open reserve
+    (~df_val2['CLAIM NUMBER'].isin(list_exc)) # Exclude the list in exceptions
+]
+
+# Rearrange of columns
+df_val2 = df_val2[['CLAIM NUMBER','LoB-Inward', 'DATE OF LOSS', 'DATE OF REPORT', 'INWARD POLICY N°','GROSS RESERVE','GROSS RESERVE BDX',
+                   'OSLR Inward', 'Cumulative CLAIMS PAID']]
+
+# ======== Display of the process ======== #
+print('Análisis de variación de Gross Reserve:')
+if df_val2.empty:
+    print('No hay registros con variación de Gross Reserve') # Claim 351003048179 is awaiting response
+else:
+    print('Registros con variación de Gross Reserve:')
+    df_val2.to_excel(f'{ruta_procesados}/Validacion_GR.xlsx', index= False) # Export
+    print(df_val2[['CLAIM NUMBER','LoB-Inward' ,'INWARD POLICY N°', 'GROSS RESERVE', 'GROSS RESERVE BDX']])
+    print('Archivo de variaciones Gross Reserve exportado correctamente')
+print("==============================================================================================")
+
+
+# ===== Cleaning ===== #
+del list_exc
+
+#### [markdown]
+In this part of the process we merge the df_act_db and df_bdx_consolidated
+1st - Merge by the key "Claim Number" + "Deductible"
+After this we have some records that dont´t cross, so we cross by claim number if there are no duplicated claims numbers, if we have a duplicated claim review manually
+
+#### [markdown]
+## 10. Merge Update Database and BDX Database
+#### [code]
+# =============================================================================
+# Section 10: Merge Update Database and BDX Database
+# =============================================================================
+# Selection of the columns of each database
+# Columns to select from df_update_db
+columns_updb = ['CLAIM NUMBER ORIGINAL','CLAIM NUMBER', 'DATE OF LOSS', 'DATE OF REPORT','INWARD POLICY N°',
+                'SUBSIDIARY','LoB-Inward','COVER', 'COVERAGE' ,'KEY DED','GROSS RESERVE', 'DEDUCTIBLE',
+                'Cumulative SALVAGE' ,'Cumulative EXPENSES PAID','Cumulative VALUATION EXPENSES',
+                'Cumulative CLAIMS PAID','POLICY PERIOD START DATE','POLICY PERIOD END DATE','OSLR Inward',
+                'KOT SHARE','Nat Cat'
+]
+# Columns to select from BDX database
+columns_bdx = ['CLAIM NUMBER ORIGINAL','CLAIM NUMBER', 'INWARD POLICY N°', 'LoB-Inward', 'KEY DED','DATE OF LOSS', 'DATE OF REPORT','SUBSIDIARY',
+               'GROSS RESERVE', 'DEDUCTIBLE', 'Net Reserve (USD)', 'COVER', 'REF. PEMEX','LOCATION', 'DESCRIPTION', 'STATUS','POLICY PERIOD START DATE','POLICY PERIOD END DATE']
+
+# === First Merge, using 'KEY DED' === #
+
+# Initialize update database, this database is a step in the middle and will help us work in a safer enviroment
+df_update_db = df_act_db.copy()
+print(f'La base de actualización mensual comienza con {len(df_update_db)} registros')
+
+# =====================================================================
+# FIX: INCORPORAR CLAIMS NUEVOS DEL BDX QUE NO EXISTEN EN BASE ANTERIOR
+# =====================================================================
+df_update_db['KEY DED'] = df_update_db['KEY DED'].astype(str).str.strip()
+bdx_keys = set(df_bdx_consolidated['KEY DED'].astype(str).str.strip())
+update_keys = set(df_update_db['KEY DED'].astype(str).str.strip())
+
+new_keys = bdx_keys - update_keys
+
+if new_keys:
+    new_records_bdx = df_bdx_consolidated[
+        df_bdx_consolidated['KEY DED'].astype(str).str.strip().isin(new_keys)
+    ].copy()
+
+    new_records_bdx = new_records_bdx[~new_records_bdx['INWARD POLICY N°'].isin(list_legacy)]
+    if 'list_nocross' in dir():
+        new_records_bdx = new_records_bdx[~new_records_bdx['CLAIM NUMBER'].isin(list_nocross)]
+    new_records_bdx = new_records_bdx[~new_records_bdx['INWARD POLICY N°'].isin(list_subsidiary)]
+    # Excluir claims del período actual: ya se procesan como Monthly=1 via df_monthly.
+    # Sin este filtro los claims con DATE OF REPORT >= date_start_period entran dos veces:
+    # una aqui (Monthly=0) y otra en df_monthly (Monthly=1) -> KEY LOB duplicado en nb2.
+    new_records_bdx = new_records_bdx[new_records_bdx['DATE OF REPORT'] < date_start_period]
+
+    if not new_records_bdx.empty:
+        for col in ['Cumulative SALVAGE', 'Cumulative EXPENSES PAID',
+                     'Cumulative VALUATION EXPENSES', 'Cumulative CLAIMS PAID', 'OSLR Inward']:
+            if col not in new_records_bdx.columns:
+                new_records_bdx[col] = 0.0
+            else:
+                new_records_bdx[col] = new_records_bdx[col].fillna(0.0)
+
+        if 'KOT SHARE' not in new_records_bdx.columns:
+            new_records_bdx['KOT SHARE'] = 1.0
+        if 'Nat Cat' not in new_records_bdx.columns:
+            new_records_bdx['Nat Cat'] = 'NO'
+        if 'CLAIM NUMBER ORIGINAL' not in new_records_bdx.columns:
+            new_records_bdx['CLAIM NUMBER ORIGINAL'] = new_records_bdx['CLAIM NUMBER']
+
+        for col in columns_updb:
+            if col not in new_records_bdx.columns:
+                new_records_bdx[col] = None
+
+        n_before = len(df_update_db)
+        df_update_db = pd.concat([df_update_db, new_records_bdx[columns_updb]], ignore_index=True)
+
+        n_added = len(df_update_db) - n_before
+        print(f'✅ FIX CLAIMS NUEVOS: {n_added} registros del BDX incorporados')
+        print(f'   Gross Reserve total nuevos: ${new_records_bdx["GROSS RESERVE"].sum():,.2f}')
+    else:
+        print('ℹ️  No hay claims nuevos del BDX que incorporar (después de filtros)')
+else:
+    print('ℹ️  Todos los claims del BDX ya existen en la base actuarial')
+
+print(f'Base de actualización después del fix: {len(df_update_db)} registros')
+
+# Initialize the dataframe of manual adjustments
+df_adj_manual = pd.DataFrame() # To save deleted records
+df_no_update = pd.DataFrame() # List of records that are not considered for update
+
+# In this part of the process we delete all the records that are ok to not be found in df_bdx_consolidated
+# We drop the records to have a correct merge and don't update unnecesary data
+
+# =============== No update section  =============== #
+
+# Claim 63942114, this claim had an adjustment in deductible, but we keep original info in actuarial DB
+df_update_db['CLAIM NUMBER'] = df_update_db['CLAIM NUMBER'].astype(str)
+
+claim_63942114 = df_update_db[df_update_db['CLAIM NUMBER'] == '63942114'].copy()
+claim_63942114['NOTAS'] = 'LEGACY INFO'
+
+df_no_update = pd.concat([df_no_update, claim_63942114], ignore_index=True)
+
+df_update_db = df_update_db[df_update_db['CLAIM NUMBER'] != '63942114']
+
+# Claim 112224/2017, this claim is canceled and has KEY DED repetated
+df_no_update = pd.concat([df_no_update,df_update_db[df_update_db['CLAIM NUMBER'] == '112224/2017']])
+df_no_update.loc[df_no_update['CLAIM NUMBER'] == '112224/2017' , 'NOTAS'] = 'LEGACY INFO'
+df_update_db = df_update_db[~(df_update_db['CLAIM NUMBER'] == '112224/2017')]
+
+# Claim 322361640000001, this claim has justification
+df_no_update = pd.concat([df_no_update,df_update_db[df_update_db['CLAIM NUMBER'] == '3223616400000']])
+df_no_update.loc[df_no_update['CLAIM NUMBER'] == '3223616400000' , 'NOTAS'] = 'LEGACY INFO'
+df_update_db = df_update_db[~(df_update_db['CLAIM NUMBER'] == '3223616400000')]
+
+# GUARDIA (Seccion 8b): legacy ya se separo antes de este punto y nunca
+# deberia reaparecer aqui. Si esto falla, algo corrompio el split - se detiene
+# el proceso en vez de continuar con datos legacy mezclados por accidente.
+if df_update_db['INWARD POLICY N°'].isin(list_legacy).any():
+    raise ValueError(
+        "GUARDIA LEGACY (nb1): se encontraron polizas legacy en df_update_db "
+        "despues del split de la Seccion 8b. Revisar antes de continuar."
+    )
+
+# The following claims because we take the original info in BDX
+df_no_update = pd.concat([df_no_update,df_update_db[df_update_db['CLAIM NUMBER'].isin(['A0134500', 'A0719200', 'A0927399'])]])
+df_no_update.loc[df_no_update['CLAIM NUMBER'].isin(['A0134500', 'A0719200', 'A0927399']) , 'NOTAS'] = 'LEGACY INFO' # We add a note over the file
+df_update_db = df_update_db[~(df_update_db['CLAIM NUMBER'].isin(['A0134500', 'A0719200', 'A0927399']))] #
+
+# NOTA: el hardcode que excluia 108265/2018 por "two rows of Gross reserve"
+# se retiro. La causa raiz (el BDX trae el reclamo en 2 filas, #458 y #458.1)
+# ya se resuelve en Programa 01 - Seccion 4 (import_format), donde se
+# colapsan y se suman GROSS RESERVE/DEDUCTIBLE antes de llegar aqui. El
+# reclamo ahora sigue el flujo normal de merge/actualizacion.
+
+# Optional: export for debugging
+#df_no_update.to_excel(f'{ruta_procesados}/no_update.xlsx', index= False)
+
+# =============== Handamade update section  =============== #
+# Identified records with typos
+df_adj_manual = pd.concat([df_adj_manual,df_update_db[df_update_db['CLAIM NUMBER'].isin(list_nocross)]])
+df_adj_manual.loc[df_adj_manual['CLAIM NUMBER']== '1826/2019' ,'NOTAS'] = 'Se espera corrección en BDX(TYPO)'
+df_adj_manual.loc[df_adj_manual['CLAIM NUMBER']== '4650/2023' ,'NOTAS'] = 'Se espera corrección en BDX(TYPO)'
+df_adj_manual.loc[df_adj_manual['CLAIM NUMBER'].isin(['AGG-2017-2018-MKOTI000117','AGG-2018-2019-MKOTI000118']) ,'NOTAS'] = 'MONTOS AGREGADOS'
+df_update_db = df_update_db[~(df_update_db['CLAIM NUMBER'].isin(list_nocross))]
+
+# Records that are duplicated and are updated manually
+list_dup_up = ['322361640000001-0' ,  #The folowing record is the only one with open reserve
+'5726/2023-0'
+]
+
+# Drop records in list_dup_up
+df_adj_manual = pd.concat([df_adj_manual, df_update_db[df_update_db['KEY DED'].isin(list_dup_up)]])
+df_adj_manual.loc[df_adj_manual['KEY DED'].isin(list_dup_up),'NOTAS'] = 'Revisón por KEY DED repetido'
+df_update_db = df_update_db[~(df_update_db['KEY DED'].isin(list_dup_up))]
+
+# Optional: export for debugging
+#df_adj_manual.to_excel(f'{ruta_procesados}/ajustes_manuales.xlsx', index= False)
+
+# =============== Print of important information  =============== #
+
+# Print the number of records after the cleaning
+print(f'La base de actualización mensual termina con {len(df_update_db)} registros, despues de la limpieza')
+print(f'La base de actualización manual tiene {len(df_adj_manual)} registros')
+print(f'La base de registros que no se actualizan tiene {len(df_no_update)} registros')
+print(f'Tenemos asi que la suma de la base limpia, la de actualizacion manual y la no actualizable es: {len(df_update_db) + len(df_adj_manual) + len(df_no_update)}')
+#print('Base de  actualización manual exportada correctamente')
+
+# Duplicated validation
+# Filter for duplicated CLAIM NUMBER that are not in list_dup_up
+df_dup_up = df_update_db[df_update_db.duplicated(subset=['KEY DED'], keep=False)]
+# Print the records that are duplicated but not in list_dup_up
+print('===============================================================================')
+
+print(f'Registros antes de deduplicar: {len(df_update_db)}')
+
+if df_dup_up.empty:
+    print('No tenemos KEY DED repetidos en la base actuarial para el primer cruce')
+else:
+    print(f'Tenemos las siguientes llaves duplicadas en df_updated_db que no están en list_dup_up:')
+    print(df_dup_up)
+
+# Quedarse con solo un registro por KEY DED
+df_update_db = df_update_db.drop_duplicates(subset=['KEY DED'], keep='first')
+
+print(f'Registros después de deduplicar: {len(df_update_db)}')
+
+# Review of the cross for df_bdx_consolidated
+# Filter for duplicated CLAIM NUMBER that are not in list_dup_up
+df_dup_bdx = df_bdx_consolidated[df_bdx_consolidated.duplicated(subset=['KEY DED'], keep=False)]
+# Validation of duplicated recods on BDX database but only if they are considered in update database
+df_dup_bdx = df_dup_bdx[df_dup_bdx['KEY DED'].isin(df_update_db['KEY DED'])]
+
+print(f'Registros antes de deduplicar: {len(df_bdx_consolidated)}')
+
+# Print the records that are duplicated but not in list_dup_up
+print('===============================================================================')
+if df_dup_bdx.empty:
+    print('No tenemos KEY DED repetidos en df_dup_bdx: para el primer cruce')
+else:
+    print(f'Tenemos las siguientes llaves duplicadas en df_dup_bdx:')
+    print(df_dup_bdx[['INWARD POLICY N°','CLAIM NUMBER','COVER','KEY DED']])
+
+# Quedarse con solo un registro por KEY DED
+df_bdx_consolidated = df_bdx_consolidated.drop_duplicates(subset=['KEY DED'], keep='first')
+
+print(f'Registros después de deduplicar: {len(df_bdx_consolidated)}')
+
+# Count the numbers of records in df_act_db before the merge
+count_bm1 = len(df_update_db) # Count before merge 1
+#Debugg
+#df_update_db.to_excel(f'{ruta_procesados}/df_update_antesmerge.xlsx', index= False)
+
+df_update_db['KEY DED'] = df_update_db['KEY DED'].astype(str)
+df_bdx_consolidated['KEY DED'] = df_bdx_consolidated['KEY DED'].astype(str)
+
+# Merge entre update database y BDX database
+df_update_db = pd.merge(
+    df_update_db[columns_updb],
+    df_bdx_consolidated[columns_bdx],
+    on='KEY DED',
+    how='left',
+    #how='outer',
+    suffixes=('', ' BDX')  # Sufijos más descriptivos
+)
+
+# Drop 'KEY DED' columns
+#df_update_db.drop(['KEY DED'], axis = 1, inplace=True)
+
+# Count the numbers of records after the merge
+count_am1 = len(df_update_db) # Count after merge 1
+
+# Print and review if the merge was correct
+print('===============================================================================')
+print(f'Teniamos {count_bm1} antes de merge 1 y tenemos {count_am1} al final del merge')
+
+# Debug 1st merge
+#df_update_db.to_excel(f'{ruta_procesados}/df_update_despuesmerge.xlsx', index= False)
+#### [code]
+# Normalizar COVER y LoB-Inward en df_no_update y df_adj_manual antes de concatenar
+_vacios = {'', 'NAN', 'NONE', 'N/A', '-', '.', 'NO ESPECIFICADO'}
+for _df in [df_no_update, df_adj_manual]:
+    for col, mapping in [('COVER', COVER_MAP), ('LoB-Inward', MAP_LOB_INWARD)]:
+        if col in _df.columns:
+            _norm = _df[col].astype(str).str.upper().str.strip()
+            _mapped = _norm.map(mapping)
+            _mask_vacio = _norm.isin(_vacios)
+            _df[col] = _mapped.where(~_mask_vacio, other=pd.NA)
+    # Si COVER esta vacio, LoB-Inward tambien debe quedar vacio
+    if 'COVER' in _df.columns and 'LoB-Inward' in _df.columns:
+        _mask_cover_vacio = _df['COVER'].isna()
+        _df.loc[_mask_cover_vacio, 'LoB-Inward'] = pd.NA
+#### [code]
+
+cols_to_update = ['CLAIM NUMBER ORIGINAL', 'DATE OF LOSS', 'DATE OF REPORT', 'INWARD POLICY N°', 'DEDUCTIBLE', 'GROSS RESERVE']
+
+# Suponiendo que df es tu DataFrame
+for col in df_update_db.columns:
+    if col.endswith(' BDX'):
+        orig_col = col.replace(' BDX', '')
+        # Solo rellenar si la columna original existe
+        if orig_col in df_update_db.columns:
+            df_update_db[orig_col] = df_update_db[orig_col].fillna(df_update_db[col])
+
+mask = df_update_db['COVER BDX'].notna()
+df_update_db.loc[mask, 'COVER'] = df_update_db.loc[mask, 'COVER BDX']
+# Llenar CLAIM NUMBER con CLAIM NUMBER ORIGINAL si está vacío
+if 'CLAIM NUMBER ORIGINAL' in df_update_db.columns and 'CLAIM NUMBER' in df_update_db.columns:
+    df_update_db['CLAIM NUMBER'] = df_update_db['CLAIM NUMBER'].fillna(df_update_db['CLAIM NUMBER ORIGINAL'])
+
+# New columns added from BDX
+cols_new = ['REF. PEMEX', 'LOCATION','DESCRIPTION', 'STATUS']
+
+for col in cols_new:
+    df_update_db[col] = df_update_db[col].combine_first(df_update_db[col])
+
+# Fill NaN with 0
+df_update_db[['GROSS RESERVE BDX','DEDUCTIBLE BDX']] = df_update_db[['GROSS RESERVE BDX','DEDUCTIBLE BDX']].fillna(0)
+
+# Optional: export for debugging
+#df_missing_cross.to_excel(f'{ruta_procesados}/nocross.xlsx' , index= False  )
+df_update_db.to_excel(f'{ruta_procesados}/merge2.xlsx' , index= False)
+
+#### [markdown]
+## 11. Append of update DB and Monthly DB
+#### [code]
+# =============================================================================
+# Section 11: Append of update DB and Monthly DB
+# =============================================================================
+
+# Flag to identify monthly records
+df_update_db['Monthly'] = 0
+
+# Validation
+extra_columns = set(df_update_db.columns).difference(df_monthly.columns)
+print(f'Tenemos que las columnas que están en la base actualizable y no están en la base mensual son: {extra_columns}')
+# Concat Update Database and Monthly Database
+print("Antes concat:", len(df_update_db))
+df_update_db = pd.concat([df_update_db, df_monthly],ignore_index= True)
+print("Después concat:", len(df_update_db))
+
+#### [code]
+# === Correction if needed === #
+
+# This adjustment was becasue this is legacy info
+if AñoMes == AAAAMM:
+    # Date of Loss
+    df_update_db.loc[
+        (~(df_update_db['CLAIM NUMBER'].isin(['737502','A0719200']))) & (df_update_db['Monthly'] == 0) ,
+        'DATE OF LOSS'
+    ] = df_update_db['DATE OF LOSS BDX']
+    # Date of report
+    df_update_db.loc[
+       (~(df_update_db['CLAIM NUMBER'].isin(['737502','A0719200']))) & (df_update_db['Monthly'] == 0),
+        'DATE OF REPORT'
+    ] = df_update_db['DATE OF REPORT BDX']
+#### [markdown]
+## 12. Second validation: Dates and deductible
+#### [code]
+# =============================================================================
+# Section 12: Second Validation: Dates and deductible
+# =============================================================================
+
+# Make a copy of df_update_db with only the records from previous months
+df_incidences = df_update_db[df_update_db['Monthly'] == 0][[
+    'CLAIM NUMBER', 'INWARD POLICY N°', 'SUBSIDIARY', 'GROSS RESERVE',
+    'GROSS RESERVE BDX', 'DATE OF LOSS', 'DATE OF LOSS BDX',
+    'DATE OF REPORT', 'DATE OF REPORT BDX', 'LoB-Inward', 'LoB-Inward BDX',
+    'DEDUCTIBLE', 'DEDUCTIBLE BDX'
+]].copy()
+
+# Initialize validation columns
+# Empty list
+columns_incidences = []
+# Iteration over the different columns
+for col in ['LoB', 'DOL', 'DOR', 'DEDUCTIBLE']:
+    df_incidences[col + ' VALIDATION'] = 0
+    #Create the list of columns_incidences
+    columns_incidences.append(col + ' VALIDATION')
+
+# == Rearrange of columns == #
+# Initialize the order
+column_order = ['CLAIM NUMBER','INWARD POLICY N°','SUBSIDIARY', 'GROSS RESERVE', 'GROSS RESERVE BDX' ,'LoB-Inward','LoB-Inward BDX','LoB VALIDATION' ,'DATE OF LOSS','DATE OF LOSS BDX', 'DOL VALIDATION' ,'DATE OF REPORT','DATE OF REPORT BDX',
+                'DOR VALIDATION','DEDUCTIBLE' ,'DEDUCTIBLE BDX', 'DEDUCTIBLE VALIDATION']
+# Apply the order
+df_incidences = df_incidences[column_order]
+
+# 'LoB VALIDATION'
+#df_incidences.loc[df_incidences['LoB-Inward'] != df_incidences['LoB-Inward BDX'] ,'LoB VALIDATION'] = 1 # Mark it if it's not the same as the month before
+# == Dates incidences == #
+list_incidences_dates = ['737502','A0719200'] # List of records that have legacy info
+# 'DOL VALIDAION'
+df_incidences['DOL VALIDATION'] = (
+    (df_incidences['DATE OF LOSS BDX'] - df_incidences['DATE OF LOSS'])
+    .dt.days
+    .fillna(0)
+    .astype(int)
+)
+# 'DOR VALIDATION'
+df_incidences['DOR VALIDATION'] = (
+    (df_incidences['DATE OF REPORT BDX'] - df_incidences['DATE OF REPORT'])
+    .dt.days
+    .fillna(0)
+    .astype(int)
+)
+# Correction for legacy info
+df_incidences = df_incidences[~df_incidences['CLAIM NUMBER'].isin(['737502', 'A0719200'])]
+
+# Filter the records with incidences
+df_with_variations = df_incidences[
+    (df_incidences['DOL VALIDATION'] != 0) | (df_incidences['DOR VALIDATION'] != 0)
+]
+
+# Print the selected records
+if not df_with_variations.empty:
+    print('Registros con variaciones en fechas: ')
+    print(df_with_variations[['CLAIM NUMBER', 'INWARD POLICY N°', 'DATE OF LOSS', 'DATE OF LOSS BDX', 'DOL VALIDATION', 'DOR VALIDATION']])
+else:
+    print('No hay registros con variaciones en fechas')
+
+
+# ===== DEDUCTIBLE VALIDATION ===== #
+
+# The deductible validation apply only for the records with open reserve
+# The deductible validation apply also for OSLR = 0 records
+mask = (df_incidences['GROSS RESERVE'] != 0) | (df_incidences['GROSS RESERVE BDX'] != 0)
+
+df_incidences['DEDUCTIBLE VALIDATION'] = (
+    df_incidences['DEDUCTIBLE BDX'].fillna(0).astype(int) -
+    df_incidences['DEDUCTIBLE'].fillna(0).astype(int)
+)
+# Cleaning of the rows with no incidences
+# Keep the rows where there's at least one column in 'column_incidences' that's different from 0
+df_incidences = df_incidences.loc[~(df_incidences[columns_incidences] == 0).all(axis=1)]
+
+# Print the records with deductible incidences
+if df_incidences.empty:
+    print('No hay registros con variaciones en deducible')
+else:
+    print("Registros con incidencias en el deducible:")
+    print(df_incidences.loc[df_incidences['DEDUCTIBLE VALIDATION'] != 0, ['CLAIM NUMBER', 'INWARD POLICY N°', 'DEDUCTIBLE', 'DEDUCTIBLE BDX', 'DEDUCTIBLE VALIDATION']])
+    # Optional: export for debugging
+    #df_incidences.to_excel(f'{ruta_incidencias}/Incidencias_Marine_{AñoMes}.xlsx',index= False)
+
+# ===== Cleaning ===== #
+
+del df_with_variations,df_incidences
+#### [code]
+# =============================================================================
+# Section 12b: ADVERTENCIA - Cambio de mes en DATE OF LOSS o DATE OF REPORT
+# =============================================================================
+
+# Tomar solo registros de meses anteriores que SÍ tienen match en el BDX actual
+# (DATE OF LOSS BDX es NaT para registros cerrados que ya no vienen en el BDX)
+df_incidences_check = df_update_db[
+    (df_update_db["Monthly"] == 0) &
+    df_update_db["DATE OF LOSS BDX"].notna() &
+    df_update_db["DATE OF REPORT BDX"].notna()
+][["CLAIM NUMBER", "INWARD POLICY N°", "DATE OF LOSS", "DATE OF LOSS BDX",
+   "DATE OF REPORT", "DATE OF REPORT BDX"]].copy()
+
+# Detectar cambio de MES (no solo de dia)
+df_incidences_check["DOL MONTH CHANGE"] = (
+    df_incidences_check["DATE OF LOSS BDX"].dt.to_period("M") !=
+    df_incidences_check["DATE OF LOSS"].dt.to_period("M")
+)
+df_incidences_check["DOR MONTH CHANGE"] = (
+    df_incidences_check["DATE OF REPORT BDX"].dt.to_period("M") !=
+    df_incidences_check["DATE OF REPORT"].dt.to_period("M")
+)
+
+df_month_change = df_incidences_check[
+    df_incidences_check["DOL MONTH CHANGE"] | df_incidences_check["DOR MONTH CHANGE"]
+].copy()
+
+del df_incidences_check
+
+# Cambios de fecha aceptados: el cedente ajusta fechas segun las cartas del siniestro
+# (dif. de pocos dias). Se conserva la fecha del BDX y no se detiene el proceso.
+# Llave: (CLAIM NUMBER, INWARD POLICY N°) -> motivo.
+CAMBIOS_FECHA_ACEPTADOS = {
+    ('101630/2026', 'NCGL-070-1002258'): 'DATE OF LOSS 2026-04-01 -> 2026-03-31 en BDX AAAAMM; ajuste del cedente por carta del siniestro.',
+    ('103203/2026', 'NCGL-070-1002258'): 'D.O.L. 2025-07-14 -> 2026-07-14 y D.O.R. 2025-07-20 -> 2026-07-20 en BDX AAAAMM; el cedente corrigio el anio (BDX AAAAMM-AAAAMM traian 2025 por error de captura).',
+    ('103207/2026', 'NCGL-070-1002258'): 'D.O.R. 2025-07-20 -> 2026-07-20 en BDX AAAAMM; el cedente corrigio el anio (BDX AAAAMM-AAAAMM traian reporte 2025 anterior a la perdida 2026).',
+}
+_llave_cambio = list(zip(df_month_change['CLAIM NUMBER'].astype(str).str.strip(),
+                         df_month_change['INWARD POLICY N°'].astype(str).str.strip()))
+_mask_aceptado = pd.Series([k in CAMBIOS_FECHA_ACEPTADOS for k in _llave_cambio], index=df_month_change.index)
+if _mask_aceptado.any():
+    print('INFO: cambios de mes en fechas ACEPTADOS (se conserva la fecha del BDX):')
+    for k in [k for k in _llave_cambio if k in CAMBIOS_FECHA_ACEPTADOS]:
+        print(f'  {k[0]} | {k[1]} -> {CAMBIOS_FECHA_ACEPTADOS[k]}')
+# Para los aceptados, la fecha del BDX reemplaza a la de la base (el merge normal
+# solo usa la fecha BDX cuando la de la base esta vacia).
+for _k in [k for k in _llave_cambio if k in CAMBIOS_FECHA_ACEPTADOS]:
+    _m = ((df_update_db['CLAIM NUMBER'].astype(str).str.strip() == _k[0]) &
+          (df_update_db['INWARD POLICY N°'].astype(str).str.strip() == _k[1]) &
+          df_update_db['DATE OF LOSS BDX'].notna() & df_update_db['DATE OF REPORT BDX'].notna())
+    df_update_db.loc[_m, 'DATE OF LOSS'] = df_update_db.loc[_m, 'DATE OF LOSS BDX']
+    df_update_db.loc[_m, 'DATE OF REPORT'] = df_update_db.loc[_m, 'DATE OF REPORT BDX']
+    print(f'  fecha(s) del BDX aplicadas a {_k[0]}: {int(_m.sum())} fila(s)')
+df_month_change = df_month_change[~_mask_aceptado].copy()
+
+# Correcciones de fecha por siniestro (config_marine.CORRECCIONES_FECHA_CLAIM): el BDX trae una fecha errada de forma
+# persistente y Mesa de Control confirmo la correcta. Se excluyen de la validacion de cambio de mes y la fecha corregida
+# sustituye a la de la base/BDX.
+_llave_cf = list(zip(df_month_change['CLAIM NUMBER'].astype(str).str.strip(),
+                     df_month_change['INWARD POLICY N°'].astype(str).str.strip()))
+df_month_change = df_month_change[[k not in CORRECCIONES_FECHA_CLAIM for k in _llave_cf]].copy()
+for (_cl, _pol), _fechas in CORRECCIONES_FECHA_CLAIM.items():
+    _m = ((df_update_db['CLAIM NUMBER'].astype(str).str.strip() == _cl) &
+          (df_update_db['INWARD POLICY N°'].astype(str).str.strip() == _pol))
+    for _col, _val in _fechas.items():
+        if _col in df_update_db.columns and _m.any():
+            df_update_db.loc[_m, _col] = pd.to_datetime(_val)
+            print(f'  correccion de fecha aplicada a {_cl} | {_pol}: {_col} = {_val} ({int(_m.sum())} fila(s))')
+
+if not df_month_change.empty:
+    print("=" * 70)
+    print("ADVERTENCIA: Los siguientes registros tienen cambio de MES en fechas.")
+    print("Revisar con el cedente antes de continuar.")
+    print("=" * 70)
+    print(df_month_change[[
+        "CLAIM NUMBER", "INWARD POLICY N°",
+        "DATE OF LOSS", "DATE OF LOSS BDX", "DOL MONTH CHANGE",
+        "DATE OF REPORT", "DATE OF REPORT BDX", "DOR MONTH CHANGE"
+    ]].to_string(index=False))
+    print("=" * 70)
+    raise ValueError(
+        f"Se encontraron {len(df_month_change)} registro(s) con cambio de mes "
+        "en DATE OF LOSS o DATE OF REPORT. "
+        "Corregir antes de continuar con el proceso."
+    )
+else:
+    print(f"OK - {len(df_month_change)} registros con match en BDX revisados. No hay cambios de mes en DATE OF LOSS o DATE OF REPORT.")
+#### [markdown]
+## 13. Final appends and format
+#### [code]
+# =============================================================================
+# Section 13: Final appends and format
+# =============================================================================
+
+
+columns_drop_final = ['CLAIM NUMBER BDX','DATE OF LOSS BDX','DATE OF REPORT BDX','INWARD POLICY N° BDX','SUBSIDIARY BDX']
+
+# Fill NaN with 0
+df_update_db[['DEDUCTIBLE','GROSS RESERVE','DEDUCTIBLE BDX','GROSS RESERVE BDX','Cumulative SALVAGE','Cumulative EXPENSES PAID','Cumulative VALUATION EXPENSES','Cumulative CLAIMS PAID', 'OSLR Inward']] = \
+    df_update_db[['DEDUCTIBLE','GROSS RESERVE','DEDUCTIBLE BDX','GROSS RESERVE BDX','Cumulative SALVAGE','Cumulative EXPENSES PAID','Cumulative VALUATION EXPENSES','Cumulative CLAIMS PAID','OSLR Inward']].fillna(0)
+
+# NUEVO: 'Net Reserve (USD)' puede venir NaN para registros que no cruzaron
+# con el BDX de este mes (legacy / ajustes manuales / sin match). Se rellena
+# con 0 para que la validación del Programa 02 no falle por NaN.
+if 'Net Reserve (USD)' in df_update_db.columns:
+    df_update_db['Net Reserve (USD)'] = df_update_db['Net Reserve (USD)'].fillna(0)
+
+
+df_update_db['KOT SHARE'] = df_update_db['KOT SHARE'].fillna(1)
+
+df_update_db.drop(columns=columns_drop_final, inplace= True)
+
+# ===== Apend of the no update records and handmade adjustments ===== #
+
+# Consolidated of dataframes
+# Legacy (df_act_db_legacy) entra al mismo pool de "registros extra" que
+# df_no_update/df_adj_manual, para pasar por la misma limpieza de columnas.
+# No se le aplica NINGUN recalculo: solo se homologan columnas para el concat final.
+n_extra_pre_legacy = len(df_no_update) + len(df_adj_manual)
+df_adj_manual = pd.concat([df_no_update, df_adj_manual, df_act_db_legacy], ignore_index=True)
+if len(df_adj_manual) != n_extra_pre_legacy + len(df_act_db_legacy):
+    raise ValueError("GUARDIA LEGACY (nb1): se perdieron o duplicaron registros al reincorporar legacy.")
+
+# =============================================================================
+# GUARDIA (nb1): valores de Reserva/Deducible de legacy deben ser identicos a
+# los originales de df_act_db_legacy. Se valida AQUI (antes de que 'KEY DED'
+# se elimine mas abajo via list_drop_manual).
+# =============================================================================
+_cols_check = ['GROSS RESERVE', 'DEDUCTIBLE']
+# Se usa '_LEGACY_UID' (no 'KEY DED') como llave de merge: 'KEY DED' puede repetirse
+# entre polizas legacy (mismo CLAIM NUMBER-DEDUCTIBLE), y un merge inner sobre una
+# columna no-unica genera producto cartesiano, inflando len(_verif) y disparando un
+# falso positivo aunque los datos esten intactos.
+_legacy_en_pool = df_adj_manual.loc[df_adj_manual['NOTAS'] == 'LEGACY POLICY', ['_LEGACY_UID', 'KEY DED'] + _cols_check]
+_legacy_orig = df_act_db_legacy[['_LEGACY_UID', 'KEY DED'] + _cols_check]
+
+if len(_legacy_en_pool) != len(_legacy_orig):
+    raise ValueError(
+        f"GUARDIA LEGACY (nb1): {len(_legacy_orig)} registros legacy originales vs "
+        f"{len(_legacy_en_pool)} encontrados con NOTAS='LEGACY POLICY' antes de exportar."
+    )
+
+_verif = _legacy_orig.merge(
+    _legacy_en_pool, on='_LEGACY_UID', how='inner', suffixes=('_ORIGINAL', '_EXPORT'), validate='1:1'
+)
+if len(_verif) != len(_legacy_orig):
+    raise ValueError("GUARDIA LEGACY (nb1): no todos los _LEGACY_UID de legacy se encontraron en el pool final.")
+
+_cambios = (_verif[[c + '_ORIGINAL' for c in _cols_check]].round(2).to_numpy()
+            != _verif[[c + '_EXPORT' for c in _cols_check]].round(2).to_numpy())
+if _cambios.any():
+    raise ValueError(
+        "GUARDIA LEGACY (nb1): Reserva/Deducible de registros legacy cambiaron "
+        "respecto al original antes de exportar. Revisar la Seccion 13."
+    )
+print(f'\u2705 Guardia legacy (nb1): {len(df_act_db_legacy)} registros legacy verificados intactos.')
+del _legacy_en_pool, _legacy_orig, _verif, _cambios
+df_act_db_legacy.drop(columns=['_LEGACY_UID'], inplace=True)  # limpieza: era solo para el guard, no debe llegar al export
+
+# Clean up
+del df_no_update
+
+# == Drop extra columns from df_adj_manual == #
+# Initialize the list of columns to drop
+list_drop_manual =[
+    'ID', 'XoL OSLR Retrocesion amount','CLAIMS-ID_XoL', 'KEY DED',
+    'SL OSLR Retrocesion amount', 'IBNR CEDED',  'XoL Paid Retrocesion amount',
+     'SL Paid Retrocesion amount', 'Net Incurred before Stop Loss', 'STOP LOSS SECTION',
+    'Net Paid before Stop Loss','XoL Paid\n(Y/N)', 'XoL OSLR\n(Y/N)','StandRe LoB',
+    'UW Year', 'YEAR OF THE RESERVE', 'CLAIMS-ID', 'StandRe detailed LoB','ACCIDENT YEAR',
+    'ATTRITIONAL/LARGE','INWARD POLICY','Total Claims Paid no Alae',
+    'Total Claims Paid Inward', 'Inward Incurred', 'Inward Incurred no Alae'
+]
+
+# Filter the variales that exist in the dataframe
+columns_to_drop = [col for col in list_drop_manual if col in df_adj_manual.columns]
+
+# Drop the columns that exists in the dataframe
+df_adj_manual.drop(columns=columns_to_drop, inplace=True)
+
+# Validation
+extra_columns = set(df_adj_manual.columns).difference(df_update_db.columns)
+print(f'Tenemos que las columnas que están en el consolidado de no actualizables y no están en la base actualizable son: {extra_columns}')
+
+print(f'Tenemos que la base de ajustes manuales tiene {len(df_adj_manual)} registros')
+df_update_db = pd.concat([df_update_db,df_adj_manual], ignore_index= True)
+# Fill NaN for 'NOTAS'
+df_update_db['NOTAS'] = df_update_db['NOTAS'].astype(str).fillna('')
+df_update_db['NOTAS'] = df_update_db['NOTAS'].replace('nan', '')
+print(f'Tenemos que la base final cuenta con {len(df_update_db)} registros')
+
+#### [markdown]
+## 14. Final export
+#### [code]
+# =============================================================================
+# Section 14: Final Export
+# =============================================================================
+
+df_update_db = df_update_db.round(2)
+
+print(f'La base final de actualización tiene {sum(df_update_db['Monthly']==0)} registros pasados,{sum(df_update_db['Monthly']==1)} registros nuevos y {len(df_adj_manual)} de ajustes manuales ')
+print(f'La base final de actualización termina con un total de {len(df_update_db)} registros')
+# pkl file
+df_update_db.to_pickle(f'{ruta_procesados}/bd_update.pkl')
+# xlsx file
+import re
+df_update_db = df_update_db.map(
+    lambda x: re.sub(r'[\x00-\x1f\x7f-\x9f]', '', x) if isinstance(x, str) else x
+)
+df_update_db.to_excel(f'{ruta_procesados}/bd_update.xlsx', index=False)
+print('Archivo de actualización mensual exportado correctamente a excel y pkl')
+
+
+end_time = timeit.default_timer()
+print(f"El programa terminó de correr correctamente en: {round(end_time - start_time,2)} s")
