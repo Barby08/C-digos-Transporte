@@ -115,8 +115,6 @@ def construir_texto(estado: str, periodo: str, ant: str, pasos: list[dict], inci
         L += ["", "Detalle del error (ultimas lineas):", error,
               "", f"Notebooks ejecutados con sus salidas: {EJECUCIONES / periodo}",
               f"Para reanudar: python run_actualizacion_marine.py {periodo} --ant {ant} --desde <paso>"]
-    elif con_sql:
-        L += ["", "Revisar que Azure y local hayan insertado el mismo numero de filas (salida del programa 5)."]
     return '\n'.join(L)
 
 
@@ -194,6 +192,7 @@ def main() -> int:
     ap.add_argument('--ant', help='periodo anterior (por defecto, el ultimo ya ejecutado)')
     ap.add_argument('--desde', default='0', choices=list('012345'), help='programa desde el cual correr')
     ap.add_argument('--sin-sql', action='store_true', help='no incluye el programa 5 (carga a SQL Server)')
+    ap.add_argument('--sin-conta', action='store_true', help='no trae los archivos de Contabilidad desde la nube')
     ap.add_argument('--modo', default='outlook', choices=['outlook', 'pantalla'], help='outlook envia correo; pantalla no')
     ap.add_argument('--para', nargs='+', default=DESTINATARIOS, help='destinatarios del correo')
     ap.add_argument('--prueba-correo', action='store_true', help='envia un correo de prueba sin correr el proceso')
@@ -211,6 +210,15 @@ def main() -> int:
     ant = a.ant or periodo_anterior_por_defecto(a.periodo)
     con_sql = not a.sin_sql
     print(f'Marine {a.periodo} (anterior {ant}), desde programa {a.desde}, SQL: {"si" if con_sql else "no"}', flush=True)
+
+    if a.desde == '0' and not a.sin_conta:
+        from traer_contabilidad import traer  # copia los AP AE/CL/VA vf desde la nube
+        completo, log = traer(a.periodo)
+        print('Contabilidad desde la nube:', *log, sep='\n', flush=True)
+        if not completo:
+            print('Faltan archivos de Contabilidad en la nube; no se corre el proceso '
+                  '(usa --sin-conta si ya los pusiste a mano).', flush=True)
+            return 1
 
     t0 = time.time()
     codigo, lineas = correr(a.periodo, ant, a.desde, con_sql)
